@@ -32,6 +32,7 @@ const ITEMS: NavItem[] = [
   { route: 'home', icon: 'home', label: 'Home' },
   { route: 'session', icon: 'timer', label: 'Session' },
   { route: 'modules', icon: 'library', label: 'Modules' },
+  { route: 'plan', icon: 'listTodo', label: 'Today' },
   { route: 'history', icon: 'calendar', label: 'History' },
   { route: 'feed', icon: 'users', label: 'Friends' },
   { route: 'settings', icon: 'settings', label: 'Settings' },

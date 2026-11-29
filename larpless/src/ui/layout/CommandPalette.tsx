@@ -37,6 +37,7 @@ const NAV: Array<{ route: Route; icon: IconName; title: string }> = [
   { route: 'session', icon: 'timer', title: 'Go to Session' },
   { route: 'history', icon: 'calendar', title: 'Go to History' },
   { route: 'modules', icon: 'library', title: 'Go to Modules' },
+  { route: 'plan', icon: 'listTodo', title: 'Plan today' },
   { route: 'feed', icon: 'users', title: 'Go to Friends' },
   { route: 'settings', icon: 'settings', title: 'Go to Settings' },
 ];

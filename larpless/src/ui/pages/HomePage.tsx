@@ -5,7 +5,7 @@ import type { PomodoroPreset } from '../../contracts/domain';
 import { useAppStore } from '../../store/appStore';
 import { useNavStore } from '../../store/navStore';
 import { useSessionStore } from '../../store/sessionStore';
-import { Button, Callout, Heatmap, Icon, PomodoroPicker, Strong, Text, ToggleList, isAltPress, sessionToggleItem } from '../components';
+import { Button, Callout, Heatmap, Icon, PomodoroPicker, ProgressBar, Strong, Text, ToggleList, isAltPress, sessionToggleItem } from '../components';
 import { Page } from '../layout/Page';
 import { isLive, startSession } from '../lib/actions';
 import { streakDays } from '../lib/derive';
@@ -13,6 +13,9 @@ import { formatDuration, homeGreeting } from '../lib/format';
 import { colors, space } from '../theme';
 import { ALT, MOD } from '../platform';
 import { useAllModules } from '../lib/useAllModules';
+import { planProgress } from '../../core/plan';
+import { usePlanStore } from '../../store/planStore';
+import { planProgressLine, usePlanLoad, useTodaySeconds } from '../lib/usePlan';
 
 const RECENT = 7;
 
@@ -89,6 +92,7 @@ export function HomePage() {
         </View>
       )}
 
+      <TodayCard onOpen={() => go('plan')} />
 
       <View style={styles.section}>
         <View style={styles.streakRow}>
@@ -124,8 +128,40 @@ export function HomePage() {
   );
 }
 
+/** Today's plan at a glance (#88): progress when there is a plan, else a way to make one. */
+function TodayCard({ onOpen }: { onOpen: () => void }) {
+  usePlanLoad();
+  const plan = usePlanStore((s) => s.plan);
+  const seconds = useTodaySeconds();
+  if (!plan.items.length) {
+    return (
+      <View style={styles.today}>
+        <Button testID="home-plan-today" title="Plan today" icon="listTodo" variant="ghost" onPress={onOpen} />
+      </View>
+    );
+  }
+  const p = planProgress(plan, seconds);
+  return (
+    <View testID="home-today" style={[styles.today, styles.todayCard]}>
+      <View style={styles.liveRow}>
+        <Icon name="listTodo" size={16} color={colors.text} />
+        <Text style={[styles.flex, styles.todayText]} testID="home-today-progress">
+          <Strong>Today</Strong>
+          {`  ${planProgressLine(p)}`}
+        </Text>
+        <Button testID="home-open-plan" title="Open" variant="secondary" onPress={onOpen} />
+      </View>
+      <ProgressBar value={p.targetS > 0 ? p.doneS / p.targetS : p.done / p.total} style={styles.todayBar} />
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
   flex: { flex: 1 },
+  today: { marginTop: space.lg, alignItems: 'flex-start' },
+  todayCard: { alignItems: 'stretch' },
+  todayText: { marginLeft: space.sm, marginRight: space.sm },
+  todayBar: { marginTop: space.sm },
   liveRow: { flexDirection: 'row', alignItems: 'center' },
   startRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap' },
   preset: { flexDirection: 'row', alignItems: 'center', marginLeft: space.xl },

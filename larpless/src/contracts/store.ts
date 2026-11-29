@@ -1,5 +1,5 @@
 import type {
-  Chunk, ChunkKind, PomodoroPreset, PomodoroState, SessionSummary, Settings, SoundId, StudyModule,
+  Chunk, ChunkKind, DayPlan, PlanItem, PomodoroPreset, PomodoroState, SessionSummary, Settings, SoundId, StudyModule,
 } from './domain';
 import type { OllamaHostInfo, PermissionKind, ScreenModelStatus } from './native';
 
@@ -122,3 +122,29 @@ export interface AppDataActions {
   deleteSession(sessionId: string): Promise<void>;
 }
 export type AppStore = AppDataState & AppDataActions;
+
+/** Today page (#88): the day's plan and the chunks its progress is counted from. */
+export interface PlanState {
+  loaded: boolean;
+  /** The plan's local day, 'yyyy-MM-dd'. */
+  date: string;
+  plan: DayPlan;
+  /** Saved chunks of sessions that overlap `date` (the live session's come from the session store). */
+  dayChunks: Chunk[];
+  /** The latest earlier plan (up to a week back) with unfinished items, offered for carrying over. */
+  previous: { date: string; items: PlanItem[] } | null;
+}
+export interface PlanActions {
+  /** Load today's plan (or move to a new day after midnight), its chunks and the carry-over offer. */
+  load(): Promise<void>;
+  /** Reload the saved chunks behind today's progress (after a session is saved, relabelled or deleted). */
+  refreshChunks(): Promise<void>;
+  addItem(item: { moduleId: string | null; text: string; targetS: number }): Promise<void>;
+  updateItem(id: string, patch: Partial<Omit<PlanItem, 'id' | 'order'>>): Promise<void>;
+  removeItem(id: string): Promise<void>;
+  moveItem(id: string, by: -1 | 1): Promise<void>;
+  /** Copy the earlier plan's unfinished items onto today's. */
+  carryOver(): Promise<void>;
+  dismissCarryOver(): Promise<void>;
+}
+export type PlanStore = PlanState & PlanActions;

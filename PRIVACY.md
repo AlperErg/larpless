@@ -1,6 +1,6 @@
 # LarpLess Privacy Policy
 
-**Last updated: 20 November 2026**
+**Last updated: 29 November 2026**
 
 LarpLess is a study tracker for Mac and Windows. It looks at your screen and webcam to tell when you're studying, and it's built so that what it sees stays on your computer. This policy explains what LarpLess handles, where it goes, and what you can do about it. LarpLess is open source, so you can check every claim here in the code.
 
@@ -43,6 +43,7 @@ This is kept in the app's data folder: `~/Library/Application Support/com.larple
 
 - **Your sessions:** when each one started and ended, the time you studied, your focus score, the time per subject and the Pomodoros you finished.
 - **A timeline for each session**, with one entry every 10 to 30 seconds. Each entry records whether you were studying, distracted, away or unknown, the subject, the kind of distraction (such as "Social media") or the study tool (such as "Vivado"), the name of the app in front (such as "Safari"), and how the label was decided. It never records window titles, screenshots or images.
+- **Your daily plans** from the Today page: for each day, the subjects you planned with their target times, any notes or to-dos you typed, and which items you ticked off. They aren't shared with your friends.
 - **Your courses** (names, colours and keywords) and your settings. If you use your own Friends server, its address and publishable key are saved with the settings.
 - **The on-device classifier's model files**, if you download them (about 505 MB). The same files work for every screen language.
 - **Your Friends sign-in token**, if you use Friends: in the macOS Keychain, or on Windows in a file encrypted for your Windows user account. Signing out, or deleting your account, removes it.
