@@ -32,6 +32,7 @@ import { HomePage } from './ui/pages/HomePage';
 import { AuthGate } from './ui/pages/LoginPage';
 import { ModulesPage } from './ui/pages/ModulesPage';
 import { OnboardingPage } from './ui/pages/OnboardingPage';
+import { PlanPage } from './ui/pages/PlanPage';
 import { SessionPage } from './ui/pages/SessionPage';
 import { SettingsPage } from './ui/pages/SettingsPage';
 import { SummaryPage } from './ui/pages/SummaryPage';
@@ -50,6 +51,8 @@ function renderPage(route: Route) {
       return <HistoryPage />;
     case 'modules':
       return <ModulesPage />;
+    case 'plan':
+      return <PlanPage />;
     case 'settings':
       return <SettingsPage />;
     case 'acknowledgements':

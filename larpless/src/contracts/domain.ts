@@ -50,6 +50,26 @@ export interface Chunk {
   appName: string | null;             // frontmost app; the window title is NEVER stored
 }
 
+/**
+ * One line of the day's study plan (Today page, #88). Stored locally only. `text` is typed by the user,
+ * never a window title.
+ */
+export interface PlanItem {
+  id: string;                 // "pln_…"
+  moduleId: string | null;    // subject; null for a plain to-do ("Finish problem set 3")
+  text: string;               // optional note on a subject item, or the whole to-do
+  targetS: number;            // target focus time; 0 for a plain to-do
+  doneManually: boolean;      // ticked by hand (a subject item also ticks itself once its target is reached)
+  order: number;              // 0-based position
+}
+
+export interface DayPlan {
+  date: string;               // local calendar day, 'yyyy-MM-dd'
+  items: PlanItem[];          // sorted by order
+  /** The "carry over unfinished items" offer was taken or dismissed for this day. */
+  carryOverHandled: boolean;
+}
+
 export interface BreakdownEntry {
   key: string;        // moduleId, or 'distracted'
   label: string;      // module name, or 'Distracted'

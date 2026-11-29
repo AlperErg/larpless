@@ -9,7 +9,8 @@ import { isPowerProfile } from './powerProfile';
 import { cleanCustom } from './pomodoro';
 import { isScreenLanguage } from './screenLanguage';
 import { isCoreSubject } from './subjectLibrary';
-import type { Chunk, SessionSummary, Settings, StudyModule } from '../contracts/domain';
+import { cleanPlan } from './plan';
+import type { Chunk, DayPlan, SessionSummary, Settings, StudyModule } from '../contracts/domain';
 
 export interface KeyValue {
   getItem(key: string): Promise<string | null>;
@@ -22,6 +23,8 @@ export const KEYS = {
   settings: 'fl:settings',
   sessions: 'fl:sessions',
   chunks: (sessionId: string) => `fl:chunks:${sessionId}`,
+  /** Today page (#88): one plan per local day, 'yyyy-MM-dd'. */
+  plan: (date: string) => `fl:plan:${date}`,
 } as const;
 
 export interface Db {
@@ -40,6 +43,10 @@ export interface Db {
   getChunks(sessionId: string): Promise<Chunk[]>;
   /** Replace a stored chunk (matched by id). Returns false when it isn't stored. */
   updateChunk(c: Chunk): Promise<boolean>;
+  /** The plan for a local day ('yyyy-MM-dd'); an empty plan when none is saved. */
+  loadPlan(date: string): Promise<DayPlan>;
+  /** Save a day's plan (cleaned: known fields only). An empty, unhandled plan removes the key. */
+  savePlan(plan: DayPlan): Promise<void>;
 }
 
 /** In-memory KeyValue (tests, fallback). */
@@ -182,6 +189,16 @@ export function createDb(kv: KeyValue): Db {
         list[i] = cleanChunk(c);
         await writeJson(key, list);
         return true;
+      }),
+
+    async loadPlan(date) {
+      return cleanPlan(await readJson<unknown>(KEYS.plan(date), {}), date);
+    },
+    savePlan: (plan) =>
+      serial(async () => {
+        const clean = cleanPlan(plan, plan.date);
+        if (!clean.items.length && !clean.carryOverHandled) await kv.removeItem(KEYS.plan(clean.date));
+        else await writeJson(KEYS.plan(clean.date), clean);
       }),
   };
 }

@@ -7,6 +7,7 @@ export type Route =
   | 'summary'
   | 'history'
   | 'modules'
+  | 'plan'
   | 'settings'
   | 'acknowledgements'
   | 'dev'
