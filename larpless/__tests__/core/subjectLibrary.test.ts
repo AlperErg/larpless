@@ -13,6 +13,7 @@ import {
   SUBJECT_GROUPS,
 } from '../../src/core/subjectLibrary';
 import { SUBJECT_KEYWORDS_ES } from '../../src/core/subjectKeywords.es';
+import { SUBJECT_KEYWORDS_PT } from '../../src/core/subjectKeywords.pt';
 import { fixtureModules } from '../../src/fixtures/data';
 
 const id = librarySubjectId;
@@ -80,30 +81,46 @@ describe('library keywords (#52)', () => {
   });
 });
 
-describe('Spanish keywords (screen language Español)', () => {
+/**
+ * Every screen language's subject keywords, checked with the same rules. `everyday`: words (accent-folded) that show up
+ * on any screen or on distractions in that language, so they must never be a keyword.
+ */
+const LOCAL_KEYWORDS: { label: string; subjects: Record<string, { name: string; keywords: string[] }>; everyday: string[] }[] = [
+  {
+    label: 'Spanish (Español)',
+    subjects: SUBJECT_KEYWORDS_ES,
+    everyday: ['funcion', 'sistema', 'analisis', 'serie', 'oferta', 'valoracion', 'hilo', 'clasificacion', 'ley', 'van', 'media', 'modelo', 'indice', 'esquema', 'proceso', 'registro', 'artista', 'personaje', 'tratamiento', 'gestion'],
+  },
+  {
+    label: 'Portuguese (Português)',
+    subjects: SUBJECT_KEYWORDS_PT,
+    everyday: ['funcao', 'sistema', 'analise', 'serie', 'oferta', 'demanda', 'procura', 'avaliacao', 'fio', 'classificacao', 'tabela', 'frequencia', 'filtro', 'tecido', 'romance', 'requisitos', 'nucleo', 'escala', 'lei', 'media', 'modelo', 'indice', 'esquema', 'processo', 'registro', 'registo', 'artista', 'personagem', 'tratamento', 'gestao', 'balanco', 'consulta', 'dinamica', 'idiomas', 'linguas'],
+  },
+];
+
+describe.each(LOCAL_KEYWORDS)('$label keywords', ({ subjects, everyday }) => {
   /** Lowercase without accents: how the screen model matches keywords. */
   const fold = (k: string) => k.trim().toLowerCase().normalize('NFD').replace(/\p{M}/gu, '');
   const groupOf = new Map<string, string>();
   for (const g of SUBJECT_GROUPS) for (const s of g.presets) if (!groupOf.has(s.name)) groupOf.set(s.name, g.title);
 
   it('covers every library subject, and only library subjects', () => {
-    expect(Object.keys(SUBJECT_KEYWORDS_ES).sort()).toEqual(names(LIBRARY_MODULES).sort());
-    for (const [subject, es] of Object.entries(SUBJECT_KEYWORDS_ES)) {
-      expect({ subject, name: es.name.trim().length > 0, keywords: es.keywords.length >= 2 }).toEqual({ subject, name: true, keywords: true });
+    expect(Object.keys(subjects).sort()).toEqual(names(LIBRARY_MODULES).sort());
+    for (const [subject, local] of Object.entries(subjects)) {
+      expect({ subject, name: local.name.trim().length > 0, keywords: local.keywords.length >= 2 }).toEqual({ subject, name: true, keywords: true });
     }
   });
 
-  it('no Spanish keyword or name is shared by subjects in different groups', () => {
+  it('no keyword or name is shared by subjects in different groups', () => {
     const owners = new Map<string, Set<string>>();
-    for (const [subject, es] of Object.entries(SUBJECT_KEYWORDS_ES)) {
-      for (const k of [es.name, ...es.keywords]) owners.set(fold(k), (owners.get(fold(k)) ?? new Set()).add(groupOf.get(subject)!));
+    for (const [subject, local] of Object.entries(subjects)) {
+      for (const k of [local.name, ...local.keywords]) owners.set(fold(k), (owners.get(fold(k)) ?? new Set()).add(groupOf.get(subject)!));
     }
     expect([...owners].filter(([, g]) => g.size > 1).map(([k]) => k)).toEqual([]);
   });
 
-  it('leaves out Spanish words that show up on any screen or on distractions', () => {
-    const everyday = ['funcion', 'sistema', 'analisis', 'serie', 'oferta', 'valoracion', 'hilo', 'clasificacion', 'ley', 'van', 'media', 'modelo', 'indice', 'esquema', 'proceso', 'registro', 'artista', 'personaje', 'tratamiento', 'gestion'];
-    const all = Object.values(SUBJECT_KEYWORDS_ES).flatMap((es) => es.keywords.map(fold));
+  it('leaves out words that show up on any screen or on distractions', () => {
+    const all = Object.values(subjects).flatMap((local) => [local.name, ...local.keywords].map(fold));
     expect(all.filter((k) => everyday.includes(k))).toEqual([]);
   });
 });

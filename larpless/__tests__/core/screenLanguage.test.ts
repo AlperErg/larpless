@@ -1,9 +1,11 @@
+import type { ScreenLanguage } from '../../src/contracts/domain';
 import type { ScreenModelApi, ScreenModelScores } from '../../src/contracts/native';
 import { cleanSettings } from '../../src/core/db';
 import { buildSystem } from '../../src/core/prompt';
-import { localizeModules, OCR_LANGUAGE, ocrLanguageMissing, screenLanguageHint } from '../../src/core/screenLanguage';
+import { LOCAL, localizeModules, OCR_LANGUAGE, ocrLanguageMissing, SCREEN_LANGUAGES, screenLanguageHint } from '../../src/core/screenLanguage';
 import { createScreenModelStep, SCREEN_MODEL_FILES, screenModelTexts, TEXT_DISTRACTIONS } from '../../src/core/screenModel';
 import { ENGLISH_COURSE_CODES, SUBJECT_KEYWORDS_ES, TEXT_DISTRACTIONS_ES } from '../../src/core/subjectKeywords.es';
+import { TEXT_DISTRACTIONS_PT } from '../../src/core/subjectKeywords.pt';
 import { LIBRARY_MODULES, librarySubjectId } from '../../src/core/subjectLibrary';
 
 const lib = (name: string) => LIBRARY_MODULES.find((m) => m.name === name)!;
@@ -25,8 +27,17 @@ describe('localizeModules', () => {
     expect(lib('Biology').keywords).toContain('BIO'); // the library itself is not changed
   });
 
+  it('does the same for Portuguese', () => {
+    const [bio] = localizeModules([lib('Biology')], 'pt');
+    expect(bio.name).toBe('Biology');
+    expect(bio.keywords.slice(0, 3)).toEqual(['Biologia', 'célula', 'mitose']);
+    expect(bio.keywords).toContain('DNA');
+    expect(bio.keywords).not.toContain('BIO');
+  });
+
   it("never touches the user's own courses", () => {
     expect(localizeModules([course], 'es')).toEqual([course]);
+    expect(localizeModules([course], 'pt')).toEqual([course]);
   });
 
   it('every English course code is a real library keyword', () => {
@@ -36,10 +47,19 @@ describe('localizeModules', () => {
 });
 
 describe('screen model inputs', () => {
-  it('adds the Spanish text distractions only for Spanish', () => {
-    const count = (lang: 'en' | 'es') => screenModelTexts([lib('Law')], lang).filter((t) => t.id.startsWith('distract:')).length;
+  it("adds each language's own text distractions, none for English", () => {
+    const count = (lang: ScreenLanguage) => screenModelTexts([lib('Law')], lang).filter((t) => t.id.startsWith('distract:')).length;
     expect(count('en')).toBe(TEXT_DISTRACTIONS.length);
     expect(count('es')).toBe(TEXT_DISTRACTIONS.length + TEXT_DISTRACTIONS_ES.length);
+    expect(count('pt')).toBe(TEXT_DISTRACTIONS.length + TEXT_DISTRACTIONS_PT.length);
+  });
+
+  it('every screen language has an OCR tag, a label and (except English) keywords for every subject', () => {
+    for (const { value } of SCREEN_LANGUAGES) {
+      expect(OCR_LANGUAGE[value]).toMatch(/^[a-z]{2}-[A-Z]{2}$/);
+      if (value !== 'en') expect(Object.keys(LOCAL[value].subjects)).toHaveLength(LIBRARY_MODULES.length);
+    }
+    expect(OCR_LANGUAGE.pt).toBe('pt-BR');
   });
 
   it('sends the OCR language for the setting, English by default', async () => {
@@ -98,6 +118,8 @@ describe('ocrLanguageMissing', () => {
     expect(ocrLanguageMissing(['en-US', 'es-ES'], 'es')).toBe(false);
     expect(ocrLanguageMissing(['es-MX'], 'es')).toBe(false);
     expect(ocrLanguageMissing(['en-US'], 'en')).toBe(false);
+    expect(ocrLanguageMissing(['en-US', 'es-ES'], 'pt')).toBe(true);
+    expect(ocrLanguageMissing(['pt-PT'], 'pt')).toBe(false); // a European Portuguese pack still reads Portuguese
     expect(ocrLanguageMissing(undefined, 'es')).toBe(false); // Apple Vision reads every supported language
   });
 });
@@ -106,6 +128,7 @@ describe('the setting', () => {
   it('defaults to English and drops anything unknown', () => {
     expect(cleanSettings({}).screenLanguage).toBe('en');
     expect(cleanSettings({ screenLanguage: 'es' }).screenLanguage).toBe('es');
+    expect(cleanSettings({ screenLanguage: 'pt' }).screenLanguage).toBe('pt');
     expect(cleanSettings({ screenLanguage: 'fr' }).screenLanguage).toBe('en');
   });
 });
@@ -118,6 +141,13 @@ describe('vision LLM prompt', () => {
     expect(es).toContain('- Calculus: Cálculo, derivada');
     expect(buildSystem([lib('Calculus')], 'en')).not.toContain('Spanish');
     expect(buildSystem([lib('Calculus')])).toBe(buildSystem([lib('Calculus')], 'en'));
+  });
+
+  it('names Portuguese in the line for Portuguese', () => {
+    const pt = buildSystem(localizeModules([lib('Calculus')], 'pt'), 'pt');
+    expect(screenLanguageHint('pt')).toContain('Portuguese');
+    expect(pt).toContain(screenLanguageHint('pt')!);
+    expect(pt).toContain('- Calculus: Cálculo, derivada');
   });
 
   it('every Spanish subject entry belongs to a library subject', () => {

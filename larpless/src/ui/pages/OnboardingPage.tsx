@@ -342,7 +342,8 @@ function ModulesStep({ onBack, onNext }: { onBack?: () => void; onNext: () => vo
 export function localeScreenLanguage(): ScreenLanguage {
   try {
     const locale = Intl.DateTimeFormat().resolvedOptions().locale.toLowerCase();
-    return locale.startsWith('es') ? 'es' : 'en';
+    const lang = locale.split(/[-_]/)[0];
+    return lang === 'es' || lang === 'pt' ? lang : 'en';
   } catch {
     return 'en';
   }
@@ -351,6 +352,7 @@ export function localeScreenLanguage(): ScreenLanguage {
 const LANGUAGE_COPY: Record<ScreenLanguage, string> = {
   en: 'Reads English text on screen, with English subject keywords.',
   es: 'Lee el texto de la pantalla en español, con palabras clave en español (y los términos en inglés que suelen aparecer en clase).',
+  pt: 'Lê o texto da tela em português, com palavras-chave em português (e os termos em inglês que costumam aparecer nas aulas).',
 };
 
 function LanguageStep({ onBack, onNext }: { onBack: () => void; onNext: () => void }) {

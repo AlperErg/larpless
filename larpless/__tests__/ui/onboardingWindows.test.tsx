@@ -191,6 +191,15 @@ describe('onboarding: screen language and subjects', () => {
     act(() => r.unmount());
   });
 
+  it('offers Português and saves it', async () => {
+    const r = await toLanguage();
+    expect(textOf(r)).toContain('Português');
+    await press(r, 'onboarding-language-pt');
+    await press(r, 'onboarding-next');
+    expect(useAppStore.getState().settings.screenLanguage).toBe('pt');
+    act(() => r.unmount());
+  });
+
   it('turns off every optional subject that was not picked, never a core one', async () => {
     const r = await toLanguage();
     await press(r, 'onboarding-next'); // language

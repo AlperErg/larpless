@@ -40,7 +40,7 @@ HERE = Path(__file__).resolve().parent
 
 p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
 p.add_argument("--image-model", default="google/siglip2-base-patch16-224")
-p.add_argument("--lang", choices=["en", "es"], default="en",
+p.add_argument("--lang", choices=["en", "es", "pt"], default="en",
                help="screen language, like Settings -> Screen language: sets the OCR language, adds the subjects' "
                     "Spanish keywords (subjectKeywords.es.ts) and Spanish text distractions, and the default text model")
 p.add_argument("--text-model", default=None,
@@ -57,7 +57,7 @@ p.add_argument("--text-onnx", metavar="REPO@REV:FILE",
                     "Xenova/paraphrase-multilingual-MiniLM-L12-v2@2c4055b12046f11709e9df2c122e59ffbdc2f900:onnx/model_int8.onnx")
 p.add_argument("--ocr-lang", default=None, help="default: en-US for --lang en, es-ES for --lang es")
 p.add_argument("--es-keywords-only", action="store_true",
-               help="with --lang es: Spanish keywords instead of English + Spanish (experiment; the app uses both)")
+               help="with --lang es|pt: only the language's keywords instead of them + English (experiment; the app uses both)")
 p.add_argument("--ascii-keywords", action="store_true",
                help="the old keyword matcher: only ASCII letters/digits are word characters and accents aren't folded")
 p.add_argument("--width", type=int, default=1024, help="capture width, as the app's power profile (768/1024/1280)")
@@ -108,7 +108,7 @@ args = p.parse_args()
 # int8 ONNX. With no --text-model, the bench runs exactly that; --text-model alone (no --text-onnx) uses PyTorch.
 APP_TEXT_MODEL = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
 APP_TEXT_ONNX = "Xenova/paraphrase-multilingual-MiniLM-L12-v2@2c4055b12046f11709e9df2c122e59ffbdc2f900:onnx/model_int8.onnx"
-OCR_LANGS = {"en": "en-US", "es": "es-ES"}
+OCR_LANGS = {"en": "en-US", "es": "es-ES", "pt": "pt-BR"}
 if not args.text_model:
     args.text_model = APP_TEXT_MODEL
     args.text_onnx = args.text_onnx or APP_TEXT_ONNX
@@ -757,23 +757,23 @@ def main() -> None:
     courses = custom_courses(files, sides) if args.courses else []
     global MODULES
     MODULES = list(SUBJECTS) + course_modules(courses)
-    if args.lang == "es":
-        # As the app's localizeModules (src/core/screenLanguage.ts): library subjects get their Spanish name and
+    if args.lang != "en":
+        # As the app's localizeModules (src/core/screenLanguage.ts): library subjects get the language's name and
         # keywords first, then the English keywords minus the course codes (LAW, MUSIC...). The SigLIP prompts,
         # built from SUBJECTS below, stay English.
         extra = load_distractions()
         codes = set(extra["courseCodes"])
 
         def localize(m: dict) -> dict:
-            es = m.get("es")
-            if not es:
+            local = m.get(args.lang)
+            if not local:
                 return m
             base = [] if args.es_keywords_only else [k for k in m["keywords"] if k not in codes]
-            return {**m, "keywords": [es["name"], *es["keywords"], *base]}
+            return {**m, "keywords": [local["name"], *local["keywords"], *base]}
 
         MODULES = [localize(m) for m in MODULES[: len(SUBJECTS)]] + MODULES[len(SUBJECTS):]
         global TEXT_DISTRACTIONS
-        TEXT_DISTRACTIONS = TEXT_DISTRACTIONS + extra["es"]
+        TEXT_DISTRACTIONS = TEXT_DISTRACTIONS + extra[args.lang]
     if args.my_subjects or args.subjects:
         if args.subjects:
             ticked = set(json.loads(Path(args.subjects).read_text(encoding="utf-8")))

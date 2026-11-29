@@ -479,7 +479,7 @@ final class FLScreenModelCore: @unchecked Sendable {
       CTLineDraw(CTLineCreateWithAttributedString(text), ctx)
       guard let image = ctx.makeImage() else { return }
       let t0 = CACurrentMediaTime()
-      _ = ocr(image, languages: ["en-US", "es-ES"])
+      _ = ocr(image, languages: ["en-US", "es-ES", "pt-BR"])
       log(String(format: "OCR warm-up %.0f ms", (CACurrentMediaTime() - t0) * 1000))
     }
   }

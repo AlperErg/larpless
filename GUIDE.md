@@ -26,7 +26,7 @@ You can come back here any time from **Settings → About → Guide**, from the 
 The first time you open LarpLess, onboarding walks you through four short steps. You can run it again later from **Settings → About → Onboarding → Run again**.
 
 1. **How powerful is this Mac or PC?** LarpLess reads your screen with one of two AI models, and both run entirely on your computer. It recommends one based on your chip, memory and graphics card.
-   - **On-device classifier**: a small model built into LarpLess. A check takes under a second on any computer and needs no other app. It's a one-time download of about 460 MB. Screens it isn't sure about count as *unknown*.
+   - **On-device classifier**: a small model built into LarpLess. A check takes under a second on any computer and needs no other app. It's a one-time download of about 505 MB, and the same files read English, Spanish and Portuguese screens. Screens it isn't sure about count as *unknown*.
    - **Vision LLM (Ollama)**: a vision language model that runs in Ollama, a free app. It's sharper, but it wants a recent Mac with 16 GB of memory, or a PC with a graphics card. The model is a 1.9 GB download.
 
    You can switch any time in **Settings → Local AI → Screen check**.

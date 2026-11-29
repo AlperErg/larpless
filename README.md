@@ -54,7 +54,7 @@ flowchart TB
   end
 
   subgraph read [Screen readers: one per mode]
-    SM[FLScreenModel<br/>SigLIP 2 + OCR + MiniLM]
+    SM[FLScreenModel<br/>SigLIP 2 + OCR + multilingual MiniLM]
     OH[FLOllama<br/>open / restart / quit] --> OL[(Ollama vision LLM<br/>127.0.0.1:11434)]
   end
 
@@ -85,7 +85,7 @@ The classifier stops at the cheapest step that gives an answer:
 2. **Rules:** a distraction keyword in the app or window title → `distracted`; a known study tool (Vivado, Quartus, RARS, …) → its subject. No screenshot.
 3. **Cache:** same app and title as a recent verdict → reuse it. Verdicts last as long as the profile's cache time (2–3 min), "not study" verdicts at most 1 min so a wrong label doesn't stick. No screenshot.
 4. **Read the screen** with one of two models, chosen by the [screen check mode](#screen-check-modes):
-   - **On-device classifier:** SigLIP 2 image embeddings, OCR (Apple Vision on the Mac, Windows OCR on Windows) and MiniLM text embeddings score the screen in under a second, with no Ollama involved.
+   - **On-device classifier:** SigLIP 2 image embeddings, OCR (Apple Vision on the Mac, Windows OCR on Windows) and multilingual MiniLM text embeddings score the screen in under a second, with no Ollama involved. One text model reads every screen language (English, Spanish, Portuguese).
    - **VLM:** take a screenshot and classify it with the vision model in Ollama (about 3 s on a fast Mac). Only one vision call runs at a time, and it is allowed to finish. A check for the same window shares its result. If you switched windows meanwhile, one follow-up reads whatever is in front when the call returns, so windows you only passed through are never captured.
 
 ### Screen check modes
@@ -100,7 +100,7 @@ The classifier stops at the cheapest step that gives an answer:
 | Ollama | opened at session start, model warmed up | never opened, warmed up or asked |
 | Model not downloaded | not needed | every chunk is `unknown` (Settings only offers this mode once it's downloaded) |
 
-The on-device classifier is for computers where Ollama is too slow or uses too much memory (8 GB RAM devices, PCs/Macs without a fast GPU). It reads English and Spanish screens (Settings → Local AI → Screen language) with one multilingual text model. On the 54-screenshot bench (Windows OCR; 30 study, 24 distractions) the shipped settings label 50 of 54 screens right (93%; 87–89% when the settings are re-fitted without the screen being scored), 51 of 54 when you pick the subjects you study in onboarding, and it tells study from distraction 54/54. On a frozen holdout of 11 screenshots from subjects the bench never covered (anatomy, history, law, languages, music theory, psychology, mechanical engineering, plus look-alike distractions such as an off-topic ChatGPT chat and a Wikipedia article on a footballer), never used for tuning, it gets 9 of 11 right and study vs distraction 11/11. On 14 Spanish screenshots it gets 13 right (7 before Spanish support). Both apps run the same pinned ONNX files through ONNX Runtime, so the image scores match; the Mac's text side uses Apple Vision OCR and hasn't been re-benched yet.
+The on-device classifier is for computers where Ollama is too slow or uses too much memory (8 GB RAM devices, PCs/Macs without a fast GPU). It reads English, Spanish and Portuguese screens (Settings → Local AI → Screen language) with one multilingual text model. On the 54-screenshot bench (Windows OCR; 30 study, 24 distractions) the shipped settings label 50 of 54 screens right (93%; 87–89% when the settings are re-fitted without the screen being scored), 51 of 54 when you pick the subjects you study in onboarding, and it tells study from distraction 54/54. On a frozen holdout of 11 screenshots from subjects the bench never covered (anatomy, history, law, languages, music theory, psychology, mechanical engineering, plus look-alike distractions such as an off-topic ChatGPT chat and a Wikipedia article on a footballer), never used for tuning, it gets 9 of 11 right and study vs distraction 11/11. On 14 Spanish screenshots it gets 13 right (7 before Spanish support); Portuguese hasn't been benched yet. Both apps run the same pinned ONNX files through ONNX Runtime, so the image scores match; the Mac's text side uses Apple Vision OCR and hasn't been re-benched yet.
 
 ### Live: what the panel shows
 
@@ -143,7 +143,7 @@ Starting a session opens Ollama in the background if it isn't running, then warm
 - **State / storage:** zustand 5, AsyncStorage 2.2.0 (pinned), date-fns 4.
 - **Native, Mac (Swift 5, macOS 14.0+):** ScreenCaptureKit, AVFoundation, Vision, CoreML, UserNotifications, AppKit, SwiftUI, and the Keychain for the Supabase sign-in.
 - **Now playing:** on Mac, a vendored [mediaremote-adapter](https://github.com/ungive/mediaremote-adapter) (BSD-3-Clause) run through `/usr/bin/perl`, because since macOS 15.4 a Developer ID app can't read MediaRemote itself. On Windows, the system media transport controls.
-- **Models:** Ollama `qwen3-vl:2b` and YOLO11n (`nms=True`, bundled; presence and phone). CoreML on Mac, ONNX Runtime on Windows. On both, SigLIP 2 base/16 (vision tower) and all-MiniLM-L6-v2 in ONNX Runtime for the on-device screen model.
+- **Models:** Ollama `qwen3-vl:2b` and YOLO11n (`nms=True`, bundled; presence and phone). CoreML on Mac, ONNX Runtime on Windows. On both, SigLIP 2 base/16 (vision tower) and paraphrase-multilingual-MiniLM-L12-v2 (int8, with a SentencePiece Unigram tokenizer whose vocabulary downloads as `unigram.json` and is converted once on the device) in ONNX Runtime for the on-device screen model. It replaced the English-only all-MiniLM-L6-v2 in November 2026.
 - **Social:** `@supabase/supabase-js` + `react-native-url-polyfill`.
 - **Website:** Vite + TypeScript in [AlperErg/larpless-site](https://github.com/AlperErg/larpless-site).
 - **Native, Windows (C++ app, WinAppSDK 1.8):** C++/WinRT modules with Direct2D + DirectWrite, XAudio2, MediaCapture, ONNX Runtime, WIC, toast notifications, and DPAPI for the Supabase sign-in.
@@ -175,7 +175,7 @@ This app works best in its VLM mode, which is better at recognition but requires
 - **Node 22** or above.
 - **Cocoapods** (`brew install cocoapods`).
 - **CMake** (`brew install cmake`).
-- **[Ollama](https://ollama.com)** to run the vision model. Onboarding installs it and downloads the model for you (see [First launch](#first-launch)); from a terminal it's `ollama pull qwen3-vl:2b`. Not needed in the **On-device classifier** [screen check mode](#screen-check-modes), which only needs a one-time download of about 460 MB (into `~/Library/Application Support/com.larpless.app/Models`).
+- **[Ollama](https://ollama.com)** to run the vision model. Onboarding installs it and downloads the model for you (see [First launch](#first-launch)); from a terminal it's `ollama pull qwen3-vl:2b`. Not needed in the **On-device classifier** [screen check mode](#screen-check-modes), which only needs a one-time download of about 505 MB (into `~/Library/Application Support/com.larpless.app/Models`).
 
 ### Installation
 
@@ -222,7 +222,7 @@ Onboarding first asks which model should read your screen, and the steps that fo
 
 **With the on-device classifier**, onboarding ends with one more step:
 
-4. **Classifier.** **Download classifier** fetches the model (about 460 MB, into `~/Library/Application Support/com.larpless.app/Models`) with a progress bar. If you finish before it's downloaded, you can get it later in **Settings → Local AI**; until then every screen check counts as `unknown`.
+4. **Classifier.** **Download classifier** fetches the model (about 505 MB, into `~/Library/Application Support/com.larpless.app/Models`) with a progress bar. If you finish before it's downloaded, you can get it later in **Settings → Local AI**; until then every screen check counts as `unknown`.
 
 **With the vision LLM**, two Ollama steps follow:
 
@@ -248,7 +248,7 @@ The Windows build uses the same TypeScript and the same JS ↔ native contract; 
 - **Visual Studio 2026** (Community is fine) with the *Desktop development with C++* and *WinUI application development* workloads, the *MSIX Packaging Tools* component and the **Windows 11 SDK 10.0.22621**.
 - **.NET SDK 10**, **Node 22** or above.
 - **Developer Mode** on and **long paths** enabled (Settings → System → For developers).
-- **[Ollama for Windows](https://ollama.com)**, only for the **Vision LLM** [screen check mode](#screen-check-modes). Onboarding installs it and downloads the model for you, as on the Mac (see [First launch](#first-launch)); from a terminal it's `ollama pull qwen3-vl:2b`. Ollama skips integrated GPUs unless the user environment variable `OLLAMA_IGPU_ENABLE=1` is set (restart Ollama afterwards); with it, AMD iGPUs run through Vulkan. On the CPU alone a screenshot check can take 30 s or more. Not needed in the **On-device classifier** mode, which only needs a one-time download of about 460 MB (into the app's `LocalState\Models`).
+- **[Ollama for Windows](https://ollama.com)**, only for the **Vision LLM** [screen check mode](#screen-check-modes). Onboarding installs it and downloads the model for you, as on the Mac (see [First launch](#first-launch)); from a terminal it's `ollama pull qwen3-vl:2b`. Ollama skips integrated GPUs unless the user environment variable `OLLAMA_IGPU_ENABLE=1` is set (restart Ollama afterwards); with it, AMD iGPUs run through Vulkan. On the CPU alone a screenshot check can take 30 s or more. Not needed in the **On-device classifier** mode, which only needs a one-time download of about 505 MB (into the app's `LocalState\Models`).
 
 ### Windows Installation
 
@@ -260,7 +260,7 @@ powershell -ExecutionPolicy Bypass -File scripts\run-windows.ps1
 
 This stops a running LarpLess and removes the installed package, bundles the JS into the app (so it runs without Metro, also from Start), restores the local PowerShell 7 tool the deploy step needs, then builds, deploys and launches the Debug app. Re-run it after JS changes. While developing, add `-Metro` to load the JS from Metro on port 8081 instead; it starts Metro if it isn't already running (log in `.logs/metro-8081.log`). The first build takes several minutes. No admin terminal is needed. Allow the camera when Windows asks; there is no Screen Recording permission on Windows.
 
-Onboarding starts with an extra step, **Your PC**, which asks how powerful the computer is and picks the [screen check mode](#screen-check-modes). Pick the **On-device classifier** and a single download step for it (about 460 MB) replaces the Ollama and AI-model steps; pick the **Vision LLM** and they stay, with **Download Ollama** downloading `OllamaSetup.exe` to run. The rest of the first launch is the same as on the Mac. [Supabase setup](#supabase-setup-for-the-friends-tab) is the same as on the Mac.
+Onboarding starts with an extra step, **Your PC**, which asks how powerful the computer is and picks the [screen check mode](#screen-check-modes). Pick the **On-device classifier** and a single download step for it (about 505 MB) replaces the Ollama and AI-model steps; pick the **Vision LLM** and they stay, with **Download Ollama** downloading `OllamaSetup.exe` to run. The rest of the first launch is the same as on the Mac. [Supabase setup](#supabase-setup-for-the-friends-tab) is the same as on the Mac.
 
 The script uninstalls the old app package first, and that deletes the app's local data, including the downloaded on-device classifier. To keep it, rebuild without uninstalling (see `larpless/windows/AGENTS.md`); on a `-Metro` install, JS-only changes need no rebuild at all, while the default install embeds the JS bundle and ignores Metro.
 
@@ -378,4 +378,4 @@ The [Privacy Policy](PRIVACY.md) and the [Terms of Use](TERMS.md) cover the app 
 
 Copyright (C) 2026 the LarpLess contributors.
 
-LarpLess is free software under the [GNU Affero General Public License v3.0](LICENSE). The webcam model, Ultralytics YOLO11n, is AGPL-3.0, so the app as a whole is too. The screen models (Qwen3-VL through Ollama; SigLIP 2 and all-MiniLM-L6-v2 in the on-device classifier) are Apache-2.0, and the fonts are OFL-1.1. Third-party notices are listed in the app under Settings → About → Acknowledgements, generated by `larpless/scripts/acknowledgements.mjs` from the texts in [`larpless/licenses/`](larpless/licenses/).
+LarpLess is free software under the [GNU Affero General Public License v3.0](LICENSE). The webcam model, Ultralytics YOLO11n, is AGPL-3.0, so the app as a whole is too. The screen models (Qwen3-VL through Ollama; SigLIP 2 and paraphrase-multilingual-MiniLM-L12-v2 in the on-device classifier) are Apache-2.0, and the fonts are OFL-1.1. Third-party notices are listed in the app under Settings → About → Acknowledgements, generated by `larpless/scripts/acknowledgements.mjs` from the texts in [`larpless/licenses/`](larpless/licenses/).
