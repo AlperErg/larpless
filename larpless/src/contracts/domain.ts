@@ -85,7 +85,7 @@ export type PowerProfile = 'eco' | 'medium' | 'high';
  */
 export type ClassifierMode = 'vlm' | 'classifier';
 /** The language most screens are in (Settings -> Screen language): sets the OCR language and adds that language's subject keywords. */
-export type ScreenLanguage = 'en' | 'es';
+export type ScreenLanguage = 'en' | 'es' | 'pt';
 export type PomodoroPreset = '25/5' | '50/10' | 'custom' | 'demo';
 /** The user's own Pomodoro lengths, in whole minutes (used by the 'custom' preset). */
 export interface PomodoroCustom {

@@ -22,8 +22,7 @@
  */
 import type { ScreenLanguage, ScreenVerdict, StudyModule } from '../contracts/domain';
 import type { ActiveWindow, ScreenModelApi, ScreenModelFile, ScreenModelInput, ScreenModelScores } from '../contracts/native';
-import { OCR_LANGUAGE } from './screenLanguage';
-import { TEXT_DISTRACTIONS_ES } from './subjectKeywords.es';
+import { localDistractions, OCR_LANGUAGE } from './screenLanguage';
 
 /**
  * Pinned Hugging Face files (commit + SHA-256), downloaded once at onboarding into LocalFolder\Models (Windows) or
@@ -97,7 +96,7 @@ export function screenModelTexts(
   modules: Pick<StudyModule, 'id' | 'name' | 'keywords'>[],
   language: ScreenLanguage = 'en',
 ): ScreenModelInput['texts'] {
-  const distractions = language === 'es' ? [...TEXT_DISTRACTIONS, ...TEXT_DISTRACTIONS_ES] : TEXT_DISTRACTIONS;
+  const distractions = [...TEXT_DISTRACTIONS, ...localDistractions(language)];
   return [
     ...modules.map((m) => ({
       id: m.id,

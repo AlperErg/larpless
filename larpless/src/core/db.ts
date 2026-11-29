@@ -7,6 +7,7 @@ import { DEFAULT_SETTINGS, MODEL_DEFAULT_REV } from '../config';
 import { isLocalUrl } from './ollama';
 import { isPowerProfile } from './powerProfile';
 import { cleanCustom } from './pomodoro';
+import { isScreenLanguage } from './screenLanguage';
 import { isCoreSubject } from './subjectLibrary';
 import type { Chunk, SessionSummary, Settings, StudyModule } from '../contracts/domain';
 
@@ -77,7 +78,7 @@ export function cleanSettings(raw: unknown): Settings {
   if (!['off', '25/5', '50/10', 'custom', 'demo'].includes(out.pomodoroDefault)) out.pomodoroDefault = DEFAULT_SETTINGS.pomodoroDefault;
   out.pomodoroCustom = cleanCustom(out.pomodoroCustom);
   if (typeof out.pomodoroShowRemaining !== 'boolean') out.pomodoroShowRemaining = DEFAULT_SETTINGS.pomodoroShowRemaining;
-  if (out.screenLanguage !== 'en' && out.screenLanguage !== 'es') out.screenLanguage = DEFAULT_SETTINGS.screenLanguage;
+  if (!isScreenLanguage(out.screenLanguage)) out.screenLanguage = DEFAULT_SETTINGS.screenLanguage;
   if (out.appearance !== 'system' && out.appearance !== 'light' && out.appearance !== 'dark') {
     out.appearance = DEFAULT_SETTINGS.appearance;
   }

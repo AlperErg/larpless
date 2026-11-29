@@ -289,7 +289,7 @@ On the 44-subject library (2026-10-14) the same set gave 95% with library subjec
 ### To do (from the plan)
 
 1. ~~**Option 2**~~: benched 2026-10-13, not adopted (above).
-2. **Spanish** (`--lang es`): multilingual MiniLM (`paraphrase-multilingual-MiniLM-L12-v2`), `es-ES` OCR (installed), Spanish prompt templates; SigLIP 2 is already multilingual.
+2. ~~**Spanish**~~: done 2026-11-27 (#79) with the int8 multilingual MiniLM for every language, `es-ES` OCR and Spanish subject keywords; SigLIP's prompts stayed English. Portuguese followed (`--lang pt`, no bench set yet); French and Italian are #83.
 3. ~~**macOS**~~: done 2026-11-01 with ONNX Runtime (same files) + Vision OCR. Still to do: a bench run with Vision OCR on the Mac; optionally try the CoreML execution provider.
 4. ~~A Settings entry for the download~~ (Settings → Local AI, with the classifier mode). Still to do: hosting/mirroring of the model files before a real release.
 5. Pin down the `hermes.dll` crash above.
