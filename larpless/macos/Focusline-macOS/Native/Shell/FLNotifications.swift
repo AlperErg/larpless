@@ -19,8 +19,14 @@ final class FLShellNotificationDelegate: NSObject, UNUserNotificationCenterDeleg
 
   func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                               withCompletionHandler completionHandler: @escaping () -> Void) {
-    // Clicking a LarpLess alert brings the main window back.
+    let id = response.notification.request.identifier
     DispatchQueue.main.async {
+      if id == FLUpdater.reminderNotificationId {
+        // The update reminder opens Sparkle's update window instead of the main window.
+        MainActor.assumeIsolated { FLUpdater.shared.showUpdate() }
+        return
+      }
+      // Clicking a LarpLess alert brings the main window back.
       NSApp.activate(ignoringOtherApps: true)
       NSApp.windows.first { !($0 is NSPanel) && $0.canBecomeMain }?.makeKeyAndOrderFront(nil)
     }
