@@ -11,7 +11,7 @@
   "homepage": "https://github.com/microsoft/onnxruntime",
   "source": {
     "http": "https://github.com/AlperErg/larpless/releases/download/deps/pod-archive-onnxruntime-c-1.30.0.zip",
-    "sha256": "ac8a08c4bb8d82b34cc1d536abbdb797673f692fa2c6027ce31a01b7a4f75f06"
+    "sha256": "d06c26fd819cbb4236945689f5a2222027c738312c9c5e28379a090e01e43caa"
   },
   "summary": "ONNX Runtime C/C++ Pod",
   "platforms": {
