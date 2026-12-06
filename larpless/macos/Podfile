@@ -14,6 +14,10 @@ target 'Focusline-macOS' do
 
   # FLScreenModel: SigLIP 2 + MiniLM through ONNX Runtime (the same pinned ONNX files as Windows).
   pod 'onnxruntime-objc', '1.30.0'
+  # The upstream spec downloads from download.onnxruntime.ai, whose TLS certificate is only valid
+  # for *.azureedge.net (curl error 60). Same spec, but the archive comes from this repo's `deps`
+  # release, pinned by sha256.
+  pod 'onnxruntime-c', :podspec => 'vendor/onnxruntime-c.podspec.json'
 
   # FLUpdater: in-app updates from the appcast on larpless.app (signed releases only).
   pod 'Sparkle', '2.9.6'
