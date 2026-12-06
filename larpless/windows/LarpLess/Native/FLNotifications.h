@@ -5,6 +5,8 @@
 
 #include <NativeModules.h>
 #include <winrt/Windows.Data.Xml.Dom.h>
+#include <winrt/Windows.Foundation.h>
+#include <winrt/Windows.System.h>
 #include <winrt/Windows.UI.Notifications.h>
 
 #include <filesystem>
@@ -26,15 +28,26 @@ struct FLNotifications {
     m_context = reactContext;
   }
 
-  // 'granted' when toasts are enabled for LarpLess in Windows Settings, otherwise 'denied'. Never rejects.
+  // Windows has no consent prompt for toasts: they're on unless the user (or policy) turned them off in Settings.
+  // So status and requestPermission both read the setting: 'granted' when enabled, otherwise 'denied'. Never reject.
+  REACT_METHOD(Status, L"status")
+  void Status(ReactPromise<std::string> &&result) noexcept {
+    result.Resolve(Current());
+  }
+
   REACT_METHOD(RequestPermission, L"requestPermission")
   void RequestPermission(ReactPromise<std::string> &&result) noexcept {
+    result.Resolve(Current());
+  }
+
+  // Settings → System → Notifications, where LarpLess's toggle lives.
+  REACT_METHOD(OpenSettings, L"openSettings")
+  void OpenSettings(ReactPromise<void> &&result) noexcept {
     try {
-      const auto setting{winrt::Windows::UI::Notifications::ToastNotificationManager::CreateToastNotifier().Setting()};
-      result.Resolve(setting == winrt::Windows::UI::Notifications::NotificationSetting::Enabled ? "granted" : "denied");
+      winrt::Windows::System::Launcher::LaunchUriAsync(winrt::Windows::Foundation::Uri{L"ms-settings:notifications"});
     } catch (...) {
-      result.Resolve("denied");
     }
+    result.Resolve();
   }
 
   // n = { id, title, body, sound }. Rejects E_INVALID_ARG without a title; otherwise always resolves.
@@ -83,6 +96,15 @@ struct FLNotifications {
   }
 
  private:
+  static std::string Current() noexcept {
+    try {
+      const auto setting{winrt::Windows::UI::Notifications::ToastNotificationManager::CreateToastNotifier().Setting()};
+      return setting == winrt::Windows::UI::Notifications::NotificationSetting::Enabled ? "granted" : "denied";
+    } catch (...) {
+      return "denied";
+    }
+  }
+
   // A string field, or "" when missing / not a string (JSValue::AsString would turn null into "null").
   static std::string Str(JSValueObject const &obj, char const *key) {
     const auto it{obj.find(key)};

@@ -466,19 +466,26 @@ const STATUS_TAG: Record<PermissionStatus, { label: string; color: TagColor }> =
 
 function PermissionsStep({ onBack, onNext }: { onBack: () => void; onNext: () => void }) {
   const [perm, setPerm] = useState<Record<PermissionKind, PermissionStatus> | null>(null);
-  const [notif, setNotif] = useState<NotifStatus>('notDetermined');
+  const [notif, setNotif] = useState<NotifStatus | null>(null);
   const [screenRequested, setScreenRequested] = useState(false);
 
   // Poll every 2 s while this step is open (grants happen in System Settings).
   useEffect(() => {
     let alive = true;
-    const poll = () =>
+    const poll = () => {
       native.permissions
         .status()
         .then((s) => {
           if (alive) setPerm(s);
         })
         .catch(() => {});
+      native.notifications
+        .status()
+        .then((s) => {
+          if (alive) setNotif(s);
+        })
+        .catch(() => {});
+    };
     poll();
     const id = setInterval(poll, 2000);
     return () => {
@@ -540,12 +547,17 @@ function PermissionsStep({ onBack, onNext }: { onBack: () => void; onNext: () =>
         title="Notifications"
         body="A gentle nudge when you drift off for a minute or more."
         status={notif}
+        // Windows has no consent prompt (toasts are on unless turned off in Settings), so Allow opens Settings there.
         onAllow={() =>
-          native.notifications
-            .requestPermission()
-            .then(setNotif)
-            .catch(() => {})
+          IS_WINDOWS
+            ? native.notifications.openSettings().catch(() => {})
+            : native.notifications
+                .requestPermission()
+                .then(setNotif)
+                .catch(() => {})
         }
+        // Once denied, macOS won't ask again: it can only be changed in System Settings.
+        onSettings={!IS_WINDOWS && notif === 'denied' ? () => native.notifications.openSettings().catch(() => {}) : undefined}
       />
 
       <View style={styles.actions}>
