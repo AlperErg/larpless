@@ -2329,7 +2329,7 @@ DEPENDENCIES:
   - glog (from `../node_modules/react-native-macos/third-party-podspecs/glog.podspec`)
   - hermes-engine (from `../node_modules/react-native-macos/sdks/hermes-engine/hermes-engine.podspec`)
   - onnxruntime-c (from `vendor/onnxruntime-c.podspec.json`)
-  - onnxruntime-objc (= 1.30.0)
+  - onnxruntime-objc (from `vendor/onnxruntime-objc.podspec.json`)
   - RCT-Folly (from `../node_modules/react-native-macos/third-party-podspecs/RCT-Folly.podspec`)
   - RCTDeprecation (from `../node_modules/react-native-macos/ReactApple/Libraries/RCTFoundation/RCTDeprecation`)
   - RCTRequired (from `../node_modules/react-native-macos/Libraries/Required`)
@@ -2402,7 +2402,6 @@ DEPENDENCIES:
 
 SPEC REPOS:
   trunk:
-    - onnxruntime-objc
     - SocketRocket
     - Sparkle
 
@@ -2424,6 +2423,8 @@ EXTERNAL SOURCES:
     :tag: hermes-2025-07-07-RNv0.81.0-e0fc67142ec0763c6b6153ca2bf96df815539782
   onnxruntime-c:
     :podspec: vendor/onnxruntime-c.podspec.json
+  onnxruntime-objc:
+    :podspec: vendor/onnxruntime-objc.podspec.json
   RCT-Folly:
     :podspec: "../node_modules/react-native-macos/third-party-podspecs/RCT-Folly.podspec"
   RCTDeprecation:
@@ -2566,7 +2567,7 @@ SPEC CHECKSUMS:
   glog: 0b31c25149b9d350b2666c7d459229861a00ec07
   hermes-engine: 7219f6e751ad6ec7f3d7ec121830ee34dae40749
   onnxruntime-c: 5a64f4eb4a76f1bf5587f7906d15ecfe107d7ad4
-  onnxruntime-objc: b5edf18cf57daebe2ee59a7866aab12c8eeff940
+  onnxruntime-objc: 34226e622744d5a350951a3fdcc5236dd72ceacc
   RCT-Folly: 7537ffc3642ddb68bce0c78927951d2ad341ee3d
   RCTDeprecation: ae9e1391708bf992a2a94fb724b0923015be995b
   RCTRequired: eb7a65dfaf816b64d40e1c96e4fc597bfa28bedc
@@ -2636,6 +2637,6 @@ SPEC CHECKSUMS:
   Sparkle: b8c9cf4ced217ffc708a1ca5f988a7ba877658db
   Yoga: a88f30ac6f89fded00f9840e7d043315e5ab4fe0
 
-PODFILE CHECKSUM: 29fbca1eccf2ba343ffc3295225e4925de4c7d70
+PODFILE CHECKSUM: 69786a2e8955d2e64214b7d30a16c90564ec2bac
 
 COCOAPODS: 1.16.2
