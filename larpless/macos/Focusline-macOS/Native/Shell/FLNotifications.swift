@@ -64,6 +64,31 @@ final class FLNotifications: NSObject {
     FLShellNotificationDelegate.install()
   }
 
+  /// The current authorization without prompting: 'granted' (incl. provisional), 'denied' or 'notDetermined'.
+  @objc func status(_ resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
+    UNUserNotificationCenter.current().getNotificationSettings { settings in
+      switch settings.authorizationStatus {
+      case .notDetermined: resolve("notDetermined")
+      case .denied: resolve("denied")
+      default: resolve("granted")
+      }
+    }
+  }
+
+  /// System Settings → Notifications → LarpLess (once denied, requestAuthorization no longer prompts).
+  @objc func openSettings(_ resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
+    let id = Bundle.main.bundleIdentifier ?? ""
+    let url = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=\(id)")
+      ?? URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension")!
+    DispatchQueue.main.async {
+      if NSWorkspace.shared.open(url) {
+        resolve(nil)
+      } else {
+        reject("E_INVALID_ARG", "Could not open System Settings for notifications", nil)
+      }
+    }
+  }
+
   @objc func requestPermission(_ resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
     FLShellNotificationDelegate.install()
     UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { granted, error in

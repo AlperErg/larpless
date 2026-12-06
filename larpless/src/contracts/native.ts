@@ -90,7 +90,11 @@ export interface FloatingPanelApi {
 
 /* ---------- FLNotifications (WS-B) ---------- */
 export interface NotificationsApi {
+  /** Current authorization without prompting. Windows has no prompt: toasts are on unless turned off in Settings. */
+  status(): Promise<PermissionStatus>;
   requestPermission(): Promise<'granted' | 'denied'>;
+  /** Opens the system's notification settings for LarpLess (macOS: the app's page; Windows: Notifications). */
+  openSettings(): Promise<void>;
   post(n: { id: string; title: string; body: string; sound: boolean }): Promise<void>;
 }
 
