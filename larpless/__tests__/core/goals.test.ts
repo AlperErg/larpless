@@ -166,6 +166,40 @@ describe("fuseScores with goals ('classifier' mode)", () => {
   });
 });
 
+describe('goals and turned-off subjects', () => {
+  it('property: goals never change whether a turned-off subject makes a screen a distraction', () => {
+    let seed = 11;
+    const rnd = () => {
+      seed = (seed * 1103515245 + 12345) % 2 ** 31;
+      return seed / 2 ** 31;
+    };
+    let offCalls = 0;
+    for (let i = 0; i < 2000; i++) {
+      const image: Record<string, number> = { 'study:0': -8 + rnd() * 6, 'distract:0': -14 + rnd() * 6 };
+      for (const m of MODULES) if (m.id.startsWith('lib_')) image[m.id] = -14 + rnd() * 12;
+      const text: Record<string, number> = { 'distract:0': rnd() * 0.3 };
+      for (const m of MODULES) text[m.id] = rnd() * 0.8;
+      const s = scores({ image, text, keywords: null, ocrChars: 400 });
+      const off = MODULES.filter(() => rnd() < 0.4);
+      const on = MODULES.filter((m) => !off.includes(m));
+      if (!on.length) continue;
+      const goals = on.map((m) => m.id).filter(() => rnd() < 0.6);
+      const plain = fuseScores(s, on, FUSION, [], off);
+      const boosted = fuseScores(s, on, FUSION, goals, off);
+      if (!plain) {
+        expect(boosted).toBeNull();
+        continue;
+      }
+      expect(boosted!.studying).toBe(plain.studying);
+      if (!plain.studying) {
+        expect(boosted).toEqual(plain);
+        if (plain.activity) offCalls++;
+      }
+    }
+    expect(offCalls).toBeGreaterThan(200);
+  });
+});
+
 describe("preferGoalSubject ('vlm' mode)", () => {
   const study = (moduleId: string, confidence: number): ScreenVerdict => ({ studying: true, moduleId, activity: '', confidence, source: 'vlm' });
   const unsure = GOAL_SWITCH_BELOW - 0.2;

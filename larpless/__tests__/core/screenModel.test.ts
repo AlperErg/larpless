@@ -1,6 +1,6 @@
 import type { ScreenVerdict, StudyModule } from '../../src/contracts/domain';
 import type { ActiveWindow, ScreenModelApi, ScreenModelScores } from '../../src/contracts/native';
-import { createClassifier } from '../../src/core/classifier';
+import { createClassifier, OFF_SUBJECT_SURE } from '../../src/core/classifier';
 import {
   EMBED_NOT_STUDY_CONFIDENCE,
   fuseScores,
@@ -89,6 +89,46 @@ describe('fuseScores', () => {
     expect(fuseScores(codeScreen, MODULES.filter((m) => m.id !== 'lib_calculus'))).toMatchObject({ studying: true });
   });
 
+  describe('with turned-off subjects', () => {
+    const ON = [MODULES[0], MODULES[2]]; // Calculus, ECON 214
+    const OFF = [MODULES[1]]; // History
+    const historyPage = scores({
+      image: { lib_calculus: -9, lib_history: -2, 'study:0': -3, 'distract:0': -12 },
+      text: { lib_calculus: 0.05, lib_history: 0.6, mod_econ214: 0.05, 'distract:0': 0.05 },
+    });
+
+    it('calls a screen that matches a turned-off subject best a distraction, named after it', () => {
+      const v = fuseScores(historyPage, ON, undefined, [], OFF)!;
+      expect(v).toMatchObject({ studying: false, moduleId: null, activity: 'History (turned off)', source: 'embed' });
+      expect(v.confidence).toBeGreaterThanOrEqual(EMBED_NOT_STUDY_CONFIDENCE);
+      // Without the off list it would have gone to an unrelated subject that's on.
+      expect(fuseScores(historyPage, ON)).toMatchObject({ studying: true });
+    });
+
+    it('leaves a screen that matches a subject that is on as it was', () => {
+      expect(fuseScores(scores(), [MODULES[0]], undefined, [], OFF)).toEqual(fuseScores(scores(), [MODULES[0]]));
+    });
+
+    it('keeps a close call below the "not study" bar, so it becomes unknown', () => {
+      const close = scores({
+        image: { lib_calculus: -2.05, lib_history: -2, 'study:0': -3, 'distract:0': -12 },
+        text: { lib_calculus: 0.3, lib_history: 0.31, 'distract:0': 0.05 },
+      });
+      const v = fuseScores(close, [MODULES[0]], undefined, [], OFF)!;
+      expect(v.studying).toBe(false);
+      expect(v.confidence).toBeLessThan(EMBED_NOT_STUDY_CONFIDENCE);
+    });
+
+    it('never lets a goal turn a turned-off subject back into study', () => {
+      expect(fuseScores(historyPage, ON, undefined, ON.map((m) => m.id), OFF)).toEqual(fuseScores(historyPage, ON, undefined, [], OFF));
+    });
+
+    it('still calls a distraction "not study" as before', () => {
+      const feed = scores({ image: { lib_calculus: -12, lib_history: -12, 'study:0': -11, 'distract:0': -2 }, text: { lib_calculus: 0.1, 'distract:0': 0.5 } });
+      expect(fuseScores(feed, ON, undefined, [], OFF)).toMatchObject({ studying: false, activity: '' });
+    });
+  });
+
   it('returns null when no module has an image prompt and there is no text', () => {
     expect(fuseScores(scores({ text: null }), [MODULES[2]])).toBeNull();
   });
@@ -154,6 +194,20 @@ describe('createScreenModelStep', () => {
     }
   });
 
+  it('scores the turned-off subjects too, and names one in the log when it wins', async () => {
+    const lines: string[] = [];
+    const classify = jest.fn(async () =>
+      scores({ image: { lib_calculus: -9, lib_history: -2, 'study:0': -3, 'distract:0': -12 }, text: { lib_calculus: 0.05, lib_history: 0.6, 'distract:0': 0.05 } }),
+    );
+    const step = createScreenModelStep({ api: api({ classify }), now: () => 0, log: (l) => lines.push(l) });
+    const r = await step.classify([MODULES[0]], { maxWidth: 1024, off: [MODULES[1]] });
+    expect((classify.mock.calls[0] as unknown as [{ texts: { id: string }[] }])[0].texts.map((t) => t.id)).toEqual(
+      expect.arrayContaining(['lib_calculus', 'lib_history']),
+    );
+    expect(r.verdict).toMatchObject({ studying: false, activity: 'History (turned off)' });
+    expect(lines.join('\n')).toContain('History (turned off)');
+  });
+
   it('logs timings and the label, never the window title', async () => {
     const lines: string[] = [];
     const step = createScreenModelStep({ api: api(), now: () => 0, log: (l) => lines.push(l) });
@@ -170,7 +224,7 @@ describe('classifier modes', () => {
 
   function setup(
     result: Partial<ScreenModelResult> | Error,
-    opts: { ready?: boolean; vlm?: ScreenVerdict | null; only?: boolean | (() => boolean) } = {},
+    opts: { ready?: boolean; vlm?: ScreenVerdict | null; only?: boolean | (() => boolean); off?: StudyModule[] } = {},
   ) {
     const capture = jest.fn(async () => ({ ...win, jpegBase64: 'IMG', width: 1, height: 1, capturedAt: 0 }));
     const classify = jest.fn(async () => (opts.vlm === undefined ? VLM : opts.vlm));
@@ -190,6 +244,7 @@ describe('classifier modes', () => {
       config: { USE_MOCK_CLASSIFIER: false, CACHE_TTL_MS: 120_000, CAPTURE: { maxWidth: 1024, jpegQuality: 0.6 } },
       screenModel: step,
       screenModelOnly: typeof opts.only === 'function' ? opts.only : () => opts.only !== false,
+      offSubjects: () => opts.off ?? [],
     });
     return { c, capture, classify, step, ollama };
   }
@@ -208,6 +263,34 @@ describe('classifier modes', () => {
       expect(step.classify).not.toHaveBeenCalled();
     });
 
+    describe('with turned-off subjects', () => {
+      const ON = [MODULES[0], MODULES[2]];
+      const OFF = [MODULES[1]]; // History; the VLM answers History (VLM above)
+
+      it('asks Ollama about them too (warm-up included), and calls a sure pick of one a distraction', async () => {
+        const { c, classify, ollama } = setup({}, { only: false, off: OFF });
+        await c.warmUp(ON);
+        expect(ollama.warmUp).toHaveBeenCalledWith([...ON, ...OFF]);
+        const r = await c.classifyCurrent(ON);
+        expect((classify.mock.calls[0] as unknown[])[1]).toEqual([...ON, ...OFF]);
+        expect(r.verdict).toMatchObject({ studying: false, moduleId: null, activity: 'History (turned off)', confidence: 0.9, source: 'vlm' });
+        expect(r.error).toBeUndefined();
+      });
+
+      it(`makes an unsure pick of one (below ${OFF_SUBJECT_SURE}) unknown, not an error`, async () => {
+        const { c } = setup({}, { only: false, off: OFF, vlm: { ...VLM, confidence: OFF_SUBJECT_SURE - 0.1 } });
+        const r = await c.classifyCurrent(ON);
+        expect(r.verdict).toBeNull();
+        expect(r).toMatchObject({ unsure: true, tookScreenshot: true });
+        expect(r.error).toBeUndefined();
+      });
+
+      it('leaves a pick of a subject that is on alone', async () => {
+        const { c } = setup({}, { only: false, off: [MODULES[2]] });
+        expect((await c.classifyCurrent([MODULES[0], MODULES[1]])).verdict).toMatchObject({ studying: true, moduleId: 'lib_history' });
+      });
+    });
+
     it('gives `unknown` when Ollama cannot answer: no on-device fallback', async () => {
       const { c, step } = setup({ verdict: embed(0.9) }, { only: false, vlm: null });
       const r = await c.classifyCurrent(MODULES);
@@ -224,6 +307,12 @@ describe('classifier modes', () => {
       expect(r.tookScreenshot).toBe(true);
       expect(capture).not.toHaveBeenCalled();
       expect(classify).not.toHaveBeenCalled();
+    });
+
+    it('hands the turned-off subjects to the screen model', async () => {
+      const { c, step } = setup({ verdict: embed(0.8) }, { off: [MODULES[1]] });
+      await c.classifyCurrent([MODULES[0]]);
+      expect(step.classify).toHaveBeenCalledWith([MODULES[0]], expect.objectContaining({ off: [MODULES[1]] }));
     });
 
     it('uses an unsure study verdict as final', async () => {

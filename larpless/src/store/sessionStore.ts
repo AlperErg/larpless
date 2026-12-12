@@ -14,7 +14,7 @@ import { todaysGoalSubjects } from './goalSource';
 import { useOllamaStore } from './ollamaStore';
 import { localizeModules } from '../core/screenLanguage';
 import { goalCandidateIds } from '../core/goals';
-import { allSubjects, candidateSubjects, rollUpSubject } from '../core/subjectLibrary';
+import { allSubjects, candidateSubjects, offSubjects, rollUpSubject } from '../core/subjectLibrary';
 
 export const initialSessionState: SessionStoreState = {
   status: 'idle',
@@ -72,6 +72,11 @@ export function getSessionController(): SessionController {
           const all = allSubjects(modules);
           const rollUp = (id: string) => rollUpSubject(id, all, s.disabledSubjects);
           return goalCandidateIds(todaysGoalSubjects(), candidateSubjects(all, s.disabledSubjects), rollUp);
+        },
+        // Subjects turned off are still compared: a screen that matches one best counts as distracted.
+        offSubjects: () => {
+          const { modules, settings: s } = useAppStore.getState();
+          return localizeModules(offSubjects(allSubjects(modules), s.disabledSubjects), s.screenLanguage);
         },
       }),
       (id) => {

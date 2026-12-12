@@ -27,6 +27,7 @@ import type { ScreenLanguage, ScreenVerdict, StudyModule } from '../contracts/do
 import type { ActiveWindow, ScreenModelApi, ScreenModelFile, ScreenModelInput, ScreenModelScores } from '../contracts/native';
 import { GOAL_PRIOR } from './goals';
 import { localDistractions, OCR_LANGUAGE } from './screenLanguage';
+import { offSubjectActivity } from './subjectLibrary';
 
 /**
  * Pinned Hugging Face files (commit + SHA-256), downloaded once at onboarding into LocalFolder\Models (Windows) or
@@ -127,19 +128,25 @@ const sigmoid = (x: number) => 1 / (1 + Math.exp(-x));
 /**
  * Scores → verdict, or null when nothing can be said (no module has an image prompt and there's no text).
  * `goals`: ids whose subject probability is weighted by GOAL_PRIOR once the screen has been judged study.
+ * `off`: subjects the user turned off (subjectLibrary.ts offSubjects). They're scored with the rest, so the gate and
+ * the comparison are those of the everything-on run the bench validated; a study screen that matches one of them
+ * best is "not study" (offSubjectActivity), with confidence P(study) * its share of the two best subjects, so a close
+ * call stays below EMBED_NOT_STUDY_CONFIDENCE and becomes `unknown`. Goals never take part in that decision.
  */
 export function fuseScores(
   scores: Pick<ScreenModelScores, 'image' | 'text' | 'ocrChars'> & Partial<Pick<ScreenModelScores, 'keywords'>>,
   modules: Pick<StudyModule, 'id'>[],
   p = FUSION,
   goals: readonly string[] = [],
+  off: Pick<StudyModule, 'id' | 'name'>[] = [],
 ): ScreenVerdict | null {
   const entries = Object.entries(scores.image);
   const study = maxOf(entries.filter(([k]) => k.startsWith('study:')).map(([, v]) => v));
   const distract = maxOf(entries.filter(([k]) => k.startsWith('distract:')).map(([, v]) => v));
-  const imgSubj = modules.map((m) => scores.image[m.id]);
-  const imgKnown = imgSubj.filter((v): v is number => typeof v === 'number');
   if (!Number.isFinite(distract)) return null;
+  const scored: Pick<StudyModule, 'id'>[] = off.length ? [...modules, ...off] : modules;
+  const imgSubj = scored.map((m) => scores.image[m.id]);
+  const imgKnown = imgSubj.filter((v): v is number => typeof v === 'number');
   // The gate (study or not) uses every library subject's prompt, as the bench validated it, not only the subjects
   // the user has turned on: a subject switched off (or shadowed by a same-name course) still looks like study.
   const library = maxOf(entries.filter(([k]) => k.startsWith('lib_')).map(([, v]) => v));
@@ -150,33 +157,53 @@ export function fuseScores(
   let textSubj: number[] = [];
   let textMargin = 0;
   if (hasText) {
-    textSubj = modules.map((m) => text[m.id] ?? -1);
+    textSubj = scored.map((m) => text[m.id] ?? -1);
     const textDistract = maxOf(Object.entries(text).filter(([k]) => k.startsWith('distract:')).map(([, v]) => v));
     textMargin = maxOf(textSubj) - (Number.isFinite(textDistract) ? textDistract : 0);
   }
 
-  const hits = modules.map((m) => scores.keywords?.[m.id] ?? 0);
+  const hits = scored.map((m) => scores.keywords?.[m.id] ?? 0);
   const maxHits = Math.max(0, ...hits);
   const pStudy = sigmoid(p.gImg * imageMargin + p.bias + p.gKw * Math.min(maxHits, 3) + (hasText ? p.gTxt * textMargin : 0));
   if (pStudy < 0.5) {
     return { studying: false, moduleId: null, activity: '', confidence: 1 - pStudy, source: 'embed' };
   }
 
-  // Weighted mean of the signals that are present. Custom courses get 0 on the image side (no prompt).
-  const parts: { w: number; probs: number[] }[] = [];
-  const knownIdx = imgSubj.map((v, i) => (typeof v === 'number' ? i : -1)).filter((i) => i >= 0);
-  if (knownIdx.length) {
-    const imgProbs = new Array<number>(modules.length).fill(0);
-    softmax(knownIdx.map((i) => imgSubj[i] as number), p.tImg).forEach((v, j) => {
-      imgProbs[knownIdx[j]] = v;
-    });
-    parts.push({ w: 1 - p.alpha, probs: imgProbs });
+  /** Weighted mean of the signals that are present, over the first `n` scored subjects. Custom courses get 0 on the image side (no prompt). */
+  const subjectProbs = (n: number): number[] | null => {
+    const parts: { w: number; probs: number[] }[] = [];
+    const img = imgSubj.slice(0, n);
+    const knownIdx = img.map((v, i) => (typeof v === 'number' ? i : -1)).filter((i) => i >= 0);
+    if (knownIdx.length) {
+      const imgProbs = new Array<number>(n).fill(0);
+      softmax(knownIdx.map((i) => img[i] as number), p.tImg).forEach((v, j) => {
+        imgProbs[knownIdx[j]] = v;
+      });
+      parts.push({ w: 1 - p.alpha, probs: imgProbs });
+    }
+    if (hasText) parts.push({ w: p.alpha, probs: softmax(textSubj.slice(0, n), p.tTxt) });
+    const h = hits.slice(0, n);
+    if (Math.max(0, ...h) > 0 && p.beta > 0) parts.push({ w: p.beta, probs: softmax(h, p.tKw) });
+    const total = parts.reduce((sum, x) => sum + x.w, 0);
+    if (!parts.length || total <= 0) return null;
+    return Array.from({ length: n }, (_, i) => parts.reduce((sum, x) => sum + x.w * x.probs[i], 0) / total);
+  };
+
+  if (off.length) {
+    // Turned-off subjects compete with the ones that are on, without goals: a goal never makes a distraction study.
+    const every = subjectProbs(scored.length);
+    if (!every) return null;
+    const bestOn = Math.max(...every.slice(0, modules.length));
+    let bestOff = modules.length;
+    for (let i = modules.length; i < every.length; i++) if (every[i] > every[bestOff]) bestOff = i;
+    if (every[bestOff] > bestOn) {
+      const share = every[bestOff] / (every[bestOff] + bestOn);
+      return { studying: false, moduleId: null, activity: offSubjectActivity(off[bestOff - modules.length].name), confidence: pStudy * share, source: 'embed' };
+    }
   }
-  if (hasText) parts.push({ w: p.alpha, probs: softmax(textSubj, p.tTxt) });
-  if (maxHits > 0 && p.beta > 0) parts.push({ w: p.beta, probs: softmax(hits, p.tKw) });
-  const total = parts.reduce((n, x) => n + x.w, 0);
-  if (!parts.length || total <= 0) return null;
-  const fused = modules.map((_, i) => parts.reduce((n, x) => n + x.w * x.probs[i], 0) / total);
+
+  const fused = subjectProbs(modules.length);
+  if (!fused) return null;
   // Goals tip the subject choice only: the gate above has already decided this screen is study.
   const goal = new Set(goals);
   const weighted = goal.size ? fused.map((v, i) => (goal.has(modules[i].id) ? v * GOAL_PRIOR : v)) : fused;
@@ -200,8 +227,11 @@ export interface ScreenModelResult {
 export interface ScreenModelStep {
   /** Installed and supported on this platform. Cheap: cached between calls. */
   ready(): Promise<boolean>;
-  /** `goals`: subject ids with an open goal today, favoured in the subject choice (see fuseScores). */
-  classify(modules: StudyModule[], opts: { maxWidth: number; goals?: readonly string[] }): Promise<ScreenModelResult>;
+  /**
+   * `goals`: subject ids with an open goal today, favoured in the subject choice. `off`: subjects turned off, which
+   * are scored too and make a screen that matches them best a distraction (see fuseScores).
+   */
+  classify(modules: StudyModule[], opts: { maxWidth: number; goals?: readonly string[]; off?: StudyModule[] }): Promise<ScreenModelResult>;
   unload(): Promise<void>;
 }
 
@@ -232,17 +262,21 @@ export function createScreenModelStep(deps: {
       }
       return installed;
     },
-    async classify(modules, { maxWidth, goals = [] }) {
+    async classify(modules, { maxWidth, goals = [], off = [] }) {
       const started = deps.now();
       const language = deps.language?.() ?? 'en';
       const scores = await deps.api.classify({
         maxWidth: Math.max(224, maxWidth),
         ocrLanguage: OCR_LANGUAGE[language],
-        texts: screenModelTexts(modules, language),
+        texts: screenModelTexts(off.length ? [...modules, ...off] : modules, language),
       });
-      const verdict = fuseScores(scores, modules, FUSION, goals);
+      const verdict = fuseScores(scores, modules, FUSION, goals, off);
       const tookMs = Math.max(0, deps.now() - started);
-      const label = verdict ? (verdict.studying ? modules.find((m) => m.id === verdict.moduleId)?.name : 'Not study') : 'none';
+      const label = verdict
+        ? verdict.studying
+          ? modules.find((m) => m.id === verdict.moduleId)?.name
+          : verdict.activity || 'Not study'
+        : 'none';
       // PRIVACY: timings, sizes and the label only; never the title or screen text.
       log(
         `[embed] ${tookMs} ms (ocr ${Math.round(scores.timings.ocrMs)}, image ${Math.round(scores.timings.imageMs)}, ` +

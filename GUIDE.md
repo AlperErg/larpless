@@ -122,8 +122,8 @@ Many apps and sites are labelled without a screenshot. For example, Instagram, T
 
 The **Subjects** page (**Modules** in the sidebar) lists everything LarpLess recognises: sciences, maths, computing, engineering, humanities, social sciences and business, health and medicine, and arts and design. You don't have to set anything up. LarpLess labels your time with whichever subject you study.
 
-- **Turning subjects off.** Click a subject to turn it off, so LarpLess never labels your time with it. You can turn off any subject, your own courses included, as long as one stays on. **Turn all on** brings them all back.
-- **Maths and computing.** If you turn off a maths or computing subject while **Maths** or **Programming** is on, time spent on it counts as Maths or Programming, so it doesn't land in an unrelated subject.
+- **Turning subjects off.** Click a subject to turn it off if you don't want to study it now. Time on a subject that's off counts as **distracted**, shown as, for example, "History (turned off)". When LarpLess can't tell it apart from a subject that's on, it records the time as unknown instead, so a close call never sets off an alert. You can turn off any subject, your own courses included, as long as one stays on. **Turn all on** brings them all back.
+- **Maths and computing.** If you turn off a maths or computing subject while **Maths** or **Programming** is on, time spent on it counts as Maths or Programming instead of distracted.
 - **Today's goals.** A subject with a time goal on **Today** that you haven't reached yet is favoured when LarpLess can't tell two subjects apart. Once you reach the goal, it's treated like any other subject. Goals never make a distraction count as study.
 
 ## Add your own courses

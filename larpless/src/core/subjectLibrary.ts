@@ -7,7 +7,7 @@
  * Any subject can be turned off, as long as one stays on (own courses count). A group's `general`
  * subject is the catch-all for its area: while it's on and a more specific subject of that group is off, that
  * subject's screens are labelled with the general one (rollUpSubject) instead of whichever other subject looks
- * closest.
+ * closest. Any other subject that's off (offSubjects) counts as a distraction when a screen matches it best.
  */
 import type { StudyModule, TagColor } from '../contracts/domain';
 
@@ -210,6 +210,21 @@ export function candidateSubjects(all: readonly StudyModule[], disabledIds: read
   const on = new Set(all.filter((m) => !off.has(m.id)).map((m) => m.id));
   if (on.size === 0) return [...all];
   return all.filter((m) => on.has(m.id) || on.has(generalSubjectId(m.id) ?? ''));
+}
+
+/**
+ * The subjects the user turned off that don't roll up to a general subject that's on: `all` minus
+ * candidateSubjects(). The classifier still compares them, and a screen that matches one of them best is a
+ * distraction (offSubjectActivity), because the user chose not to study it. Own courses that are off count too.
+ */
+export function offSubjects(all: readonly StudyModule[], disabledIds: readonly string[]): StudyModule[] {
+  const candidates = new Set(candidateSubjects(all, disabledIds).map((m) => m.id));
+  return all.filter((m) => !candidates.has(m.id));
+}
+
+/** The activity of a distraction that is a turned-off subject ("History (turned off)"). A label, never screen text. */
+export function offSubjectActivity(name: string): string {
+  return `${name} (turned off)`;
 }
 
 /** The subject time on `id` is labelled with: `id` itself, or its general subject while `id` is off and that one is on. */

@@ -403,8 +403,8 @@ function LanguageStep({ onBack, onNext }: { onBack: () => void; onNext: () => vo
 
 /**
  * "Which subjects do you study?": pick library subjects. Every subject left unpicked is turned off
- * (`disabledSubjects`), so the classifier compares fewer candidates (while Maths or Programming is picked, a Maths
- * or Computing subject that's off still counts as it). Picking none keeps everything on.
+ * (`disabledSubjects`), and time on one counts as distracted (while Maths or Programming is picked, a Maths or
+ * Computing subject that's off counts as it instead). Picking none keeps everything on.
  */
 function SubjectsStep({ onBack, onNext }: { onBack: () => void; onNext: () => void }) {
   const disabled = useAppStore((s) => s.settings.disabledSubjects);
@@ -428,7 +428,8 @@ function SubjectsStep({ onBack, onNext }: { onBack: () => void; onNext: () => vo
         Which subjects do you study?
       </Text>
       <Text muted style={styles.lead}>
-        Pick as many as you like. LarpLess then only chooses between these, which makes its labels more accurate.
+        Pick as many as you like. LarpLess then only chooses between these, which makes its labels more accurate,
+        and time on a subject you didn't pick counts as distracted.
         You can change them any time on the Subjects page.
       </Text>
       <Text variant="small" testID="onboarding-subjects-count" style={styles.presets}>

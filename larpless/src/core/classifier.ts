@@ -19,7 +19,8 @@ import { BEHIND_WINDOWS } from './powerProfile';
 import type { PowerSpec } from './powerProfile';
 import { MAX_ACTIVITY_CHARS } from './prompt';
 import { matchDistraction, matchStudyTool } from './rules';
-import { isFinalAlone } from './screenModel';
+import { EMBED_NOT_STUDY_CONFIDENCE, isFinalAlone } from './screenModel';
+import { offSubjectActivity } from './subjectLibrary';
 import type { ScreenModelStep } from './screenModel';
 import {
   isChatSite,
@@ -67,6 +68,12 @@ export interface ClassifierDeps {
    * when the subject is a close call, never in the study/distraction decision (core/goals.ts). Read on every call.
    */
   goalSubjects?: () => readonly string[];
+  /**
+   * Subjects the user turned off that don't roll up to one that's on (subjectLibrary.ts offSubjects). Both
+   * readers compare them with the subjects that are on, and a screen that matches one best is a distraction
+   * ("History (turned off)"): the user chose not to study it. Read on every call.
+   */
+  offSubjects?: () => StudyModule[];
 }
 
 /** Why there's no verdict (the chunk becomes `unknown`). */
@@ -86,8 +93,9 @@ export interface ClassifyResult {
   /** One id per vision call. Same-window sharers copy it; a follow-up shot gets its own. */
   gen?: number;
   /**
-   * The screen model read this window and wasn't sure ('classifier' mode). Not a failure: the window has an
-   * answer (`unknown`), so callers shouldn't re-check it until it changes.
+   * The screen model read this window and wasn't sure ('classifier' mode), or the VLM picked a turned-off subject
+   * below OFF_SUBJECT_SURE. Not a failure: the window has an answer (`unknown`), so callers shouldn't re-check it
+   * until it changes.
    */
   unsure?: boolean;
 }
@@ -243,6 +251,26 @@ export function mockVerdictFromTitle(
     : { studying: false, moduleId: null, activity, confidence: 0.6, source: 'vlm' };
 }
 
+/**
+ * The VLM picked a subject the user turned off (one of `choices` that isn't in `modules`): a distraction at
+ * OFF_SUBJECT_SURE or more, else null (`unknown`: a misread on-subject screen must not fire an alert).
+ * undefined when the verdict isn't about a turned-off subject.
+ */
+export function offSubjectVerdict(
+  raw: ScreenVerdict,
+  modules: readonly StudyModule[],
+  choices: readonly StudyModule[],
+): ScreenVerdict | null | undefined {
+  if (!raw.studying || raw.moduleId === null || modules.some((m) => m.id === raw.moduleId)) return undefined;
+  const off = choices.find((m) => m.id === raw.moduleId);
+  if (!off) return undefined;
+  if (raw.confidence < OFF_SUBJECT_SURE) return null;
+  return { studying: false, moduleId: null, activity: offSubjectActivity(off.name), confidence: raw.confidence, source: raw.source };
+}
+
+/** The VLM's confidence from which a turned-off subject it picked counts as a distraction (same bar as the screen model's "not study"). */
+export const OFF_SUBJECT_SURE = EMBED_NOT_STUDY_CONFIDENCE;
+
 function errorCode(e: unknown): string | undefined {
   const code = (e as { code?: unknown })?.code;
   return typeof code === 'string' ? code : undefined;
@@ -256,9 +284,15 @@ interface Flight {
   followUp?: Promise<ClassifyResult>;
 }
 
-export function createClassifier({ native, ollama, now, config, getPower, screenModel, screenModelOnly, goalSubjects }: ClassifierDeps): Classifier {
+export function createClassifier({ native, ollama, now, config, getPower, screenModel, screenModelOnly, goalSubjects, offSubjects }: ClassifierDeps): Classifier {
   const embedOnly = () => screenModelOnly?.() ?? false;
   const goals = () => goalSubjects?.() ?? [];
+  const offList = () => offSubjects?.() ?? [];
+  /** What Ollama is asked to choose from: the subjects that are on, then the ones turned off (same list for warmUp). */
+  const asked = (modules: StudyModule[]) => {
+    const off = offList();
+    return off.length ? [...modules, ...off] : modules;
+  };
   let previous: ScreenVerdict | null = null;
   let previousApp: string | null = null;
   let previousKey: string | null = null;
@@ -311,7 +345,7 @@ export function createClassifier({ native, ollama, now, config, getPower, screen
       const deadline = new Promise<never>((_, reject) => {
         timer = setTimeout(() => reject(new Error('screen model timeout')), Math.max(0, ceilingMs() - (now() - started)));
       });
-      const r = await Promise.race([screenModel.classify(modules, { maxWidth, goals: goals() }), deadline]);
+      const r = await Promise.race([screenModel.classify(modules, { maxWidth, goals: goals(), off: offList() }), deadline]);
       const snapApp = r.window.appName ?? appName;
       const snapKey = windowKey(snapApp, r.window.windowTitle);
       const verdict = r.verdict && isFinalAlone(r.verdict) ? r.verdict : null;
@@ -370,12 +404,20 @@ export function createClassifier({ native, ollama, now, config, getPower, screen
           error: 'capture',
         };
       }
+      const choices = asked(modules);
       const raw = useMock
-        ? mockVerdictFromTitle(snapApp, snapTitle, modules)
+        ? mockVerdictFromTitle(snapApp, snapTitle, choices)
         : spec
-          ? await ollama.classify(snap, modules, { timeoutMs: left, keepAlive: spec.keepAlive })
-          : await ollama.classify(snap, modules, { timeoutMs: left });
-      const verdict = raw ? preferGoalSubject(guessStudy(raw, modules, snapApp, snapTitle), modules, goals(), snapApp, snapTitle) : raw;
+          ? await ollama.classify(snap, choices, { timeoutMs: left, keepAlive: spec.keepAlive })
+          : await ollama.classify(snap, choices, { timeoutMs: left });
+      // A turned-off subject is a distraction before guessStudy and goals see it: neither may turn it back into study.
+      const turnedOff = raw ? offSubjectVerdict(raw, modules, choices) : undefined;
+      const verdict =
+        turnedOff !== undefined
+          ? turnedOff
+          : raw
+            ? preferGoalSubject(guessStudy(raw, modules, snapApp, snapTitle), modules, goals(), snapApp, snapTitle)
+            : raw;
       if (verdict && snapTitle !== null) {
         cache = { appName: snapApp, windowTitle: snapTitle, verdict, at: now(), ttlMs: cacheTtl() };
       }
@@ -385,7 +427,7 @@ export function createClassifier({ native, ollama, now, config, getPower, screen
         appName: snapApp,
         key: snapKey,
         tookMs: Math.max(0, now() - started),
-        ...(verdict ? {} : { error: 'vlm' as const }),
+        ...(verdict ? {} : turnedOff === null ? { unsure: true } : { error: 'vlm' as const }),
       };
     } finally {
       snap = null;
@@ -509,8 +551,9 @@ export function createClassifier({ native, ollama, now, config, getPower, screen
     async warmUp(modules) {
       if (config.USE_MOCK_CLASSIFIER || embedOnly()) return;
       const keepAlive = power()?.keepAlive;
-      if (keepAlive) await ollama.warmUp(modules, { keepAlive });
-      else await ollama.warmUp(modules);
+      // The same list classify() sends, so Ollama's cached system prompt matches.
+      if (keepAlive) await ollama.warmUp(asked(modules), { keepAlive });
+      else await ollama.warmUp(asked(modules));
     },
 
     async unloadUnused() {

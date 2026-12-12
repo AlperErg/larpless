@@ -120,8 +120,8 @@ export function ModulesPage() {
         What LarpLess detects
       </Text>
       <Text muted style={styles.lead}>
-        Click a subject to turn it off. LarpLess only labels your time with subjects that are on. While Maths or
-        Programming is on, time on a Maths or Computing subject that's off counts as it.
+        Click a subject to turn it off. Time on a subject that's off counts as distracted. While Maths or
+        Programming is on, time on a Maths or Computing subject that's off counts as it instead.
       </Text>
       <View style={styles.detectBar}>
         <Text variant="small" testID="modules-detect-count">

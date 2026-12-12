@@ -1,3 +1,4 @@
+import type { StudyModule } from '../../src/contracts/domain';
 import { relabelVerdicts } from '../../src/core/classifier';
 import type { ClassifyResult } from '../../src/core/classifier';
 import {
@@ -7,6 +8,7 @@ import {
   generalSubjectId,
   LIBRARY_MODULES,
   librarySubjectId,
+  offSubjects,
   rollUpSubject,
   SUBJECT_GROUPS,
 } from '../../src/core/subjectLibrary';
@@ -181,5 +183,29 @@ describe('subjects that are off roll up to their general subject', () => {
     expect(await wrapped.classifyCurrent([])).toBe(distracted);
     expect((await wrapped.classifyCurrent([])).verdict).toBeNull();
     expect(wrapped.reset).toBe(inner.reset);
+  });
+});
+
+describe('offSubjects', () => {
+  const thesis: StudyModule = { id: 'mod_thesis', name: 'Thesis', color: 'purple', keywords: [] };
+  const all = allSubjects([thesis]);
+
+  it('is empty with everything on', () => {
+    expect(offSubjects(all, [])).toEqual([]);
+  });
+
+  it('lists what is off and not rolled up, own courses included; never a hidden roll-up candidate', () => {
+    const off = [id('History'), id('Algorithms'), 'mod_thesis'];
+    expect(names(offSubjects(all, off)).sort()).toEqual(['History', 'Thesis']);
+  });
+
+  it('includes a Maths or Computing subject once its general subject is off too', () => {
+    expect(names(offSubjects(all, [id('Algorithms'), id('Programming')])).sort()).toEqual(['Algorithms', 'Programming']);
+  });
+
+  it('together with the candidates covers every subject exactly once', () => {
+    const off = all.filter((_, i) => i % 3 === 0).map((m) => m.id);
+    const both = [...candidateSubjects(all, off), ...offSubjects(all, off)].map((m) => m.id).sort();
+    expect(both).toEqual(all.map((m) => m.id).sort());
   });
 });

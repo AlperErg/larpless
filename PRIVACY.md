@@ -42,7 +42,7 @@ No screenshots are taken outside a study session, during Pomodoro breaks, or whi
 This is kept in the app's data folder: `~/Library/Application Support/com.larpless.app` on a Mac, and the app's local data folder (`LocalState`) on Windows.
 
 - **Your sessions:** when each one started and ended, the time you studied, your focus score, the time per subject and the Pomodoros you finished.
-- **A timeline for each session**, with one entry every 10 to 30 seconds. Each entry records whether you were studying, distracted, away or unknown, the subject, the kind of distraction (such as "Social media") or the study tool (such as "Vivado"), the name of the app in front (such as "Safari"), and how the label was decided. It never records window titles, screenshots or images.
+- **A timeline for each session**, with one entry every 10 to 30 seconds. Each entry records whether you were studying, distracted, away or unknown, the subject, the kind of distraction (such as "Social media", or the name of a subject you turned off) or the study tool (such as "Vivado"), the name of the app in front (such as "Safari"), and how the label was decided. It never records window titles, screenshots or images.
 - **Your daily plans** from the Today page: for each day, the subjects you planned with their target times, any notes or to-dos you typed, and which items you ticked off. They aren't shared with your friends.
 - **Your courses** (names, colours and keywords) and your settings. If you use your own Friends server, its address and publishable key are saved with the settings.
 - **The on-device classifier's model files**, if you download them (about 505 MB). The same files work for every screen language.
