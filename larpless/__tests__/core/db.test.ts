@@ -177,9 +177,12 @@ describe('db', () => {
     expect(cleanSettings({}).disabledSubjects).toEqual([]);
   });
 
-  it('turns core subjects back on in an older save (#35)', () => {
+  it('keeps the former core subjects off (they are no longer always on)', () => {
     // lib_coding is Programming: it kept the id it had as "Coding" and "Computer Science".
     expect(cleanSettings({ disabledSubjects: ['lib_biology', 'lib_coding', 'lib_maths', 'lib_algorithms'] }).disabledSubjects).toEqual([
+      'lib_biology',
+      'lib_coding',
+      'lib_maths',
       'lib_algorithms',
     ]);
   });

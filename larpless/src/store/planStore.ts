@@ -6,11 +6,12 @@ import { create } from 'zustand';
 import type { Chunk, DayPlan } from '../contracts/domain';
 import type { PlanState, PlanStore } from '../contracts/store';
 import {
-  CARRY_LOOKBACK_DAYS, addPlanItem, carryOver, dayRange, daysBefore, emptyPlan, movePlanItem, planDate,
-  removePlanItem, subjectSecondsOnDay, unfinishedItems, updatePlanItem,
+  CARRY_LOOKBACK_DAYS, activeGoalSubjects, addPlanItem, carryOver, dayRange, daysBefore, emptyPlan, movePlanItem,
+  planDate, removePlanItem, subjectSecondsOnDay, unfinishedItems, updatePlanItem,
 } from '../core/plan';
 import { allSubjects, rollUpSubject } from '../core/subjectLibrary';
 import { appDb, useAppStore } from './appStore';
+import { setGoalSubjectsSource } from './goalSource';
 import { useSessionStore } from './sessionStore';
 
 const today = () => planDate(Date.now());
@@ -106,6 +107,22 @@ useAppStore.subscribe((s, prev) => {
       .getState()
       .refreshChunks()
       .catch(() => {});
+  }
+});
+
+// The classifier favours subjects whose goal isn't met yet: today's saved time plus the live session's so far.
+setGoalSubjectsSource(() => {
+  const s = usePlanStore.getState();
+  if (!s.loaded || s.date !== today()) return [];
+  return activeGoalSubjects(s.plan, subjectSecondsOnDay([...s.dayChunks, ...useSessionStore.getState().chunks], s.date, planRollUp()));
+});
+
+// A session can start without the Today page ever being opened: load the plan so its goals count from the start.
+useSessionStore.subscribe((s, prev) => {
+  const started = s.status === 'running' && (prev.status === 'idle' || prev.status === 'ended');
+  const plan = usePlanStore.getState();
+  if (started && (!plan.loaded || plan.date !== today())) {
+    plan.load().catch(() => {});
   }
 });
 

@@ -31,7 +31,7 @@ import type { ModuleDraft } from '../lib/modules';
 import { colors, motion, radius, space, tag, themed } from '../theme';
 import { ANIMATE, DEVICE, IS_WINDOWS, MotionView, OLLAMA_DOWNLOAD_URL } from '../platform';
 import { SCREEN_LANGUAGES } from '../../core/screenLanguage';
-import { CORE_SUBJECT_NAMES, isCoreSubject, LIBRARY_MODULES } from '../../core/subjectLibrary';
+import { LIBRARY_MODULES } from '../../core/subjectLibrary';
 
 export type OnboardingStep = 'pc' | 'language' | 'subjects' | 'modules' | 'permissions' | 'ollama' | 'model' | 'classifier';
 
@@ -402,17 +402,17 @@ function LanguageStep({ onBack, onNext }: { onBack: () => void; onNext: () => vo
 /* ------------------------------------------------------------------ */
 
 /**
- * "Which subjects do you study?": tap any number of library subjects. Core subjects are always on; every other
- * subject left unpicked is turned off (`disabledSubjects`), so the classifier compares fewer candidates (a Maths or
- * Computing subject that's off still counts as Maths or Programming). Picking none keeps everything on.
+ * "Which subjects do you study?": pick library subjects. Every subject left unpicked is turned off
+ * (`disabledSubjects`), so the classifier compares fewer candidates (while Maths or Programming is picked, a Maths
+ * or Computing subject that's off still counts as it). Picking none keeps everything on.
  */
 function SubjectsStep({ onBack, onNext }: { onBack: () => void; onNext: () => void }) {
   const disabled = useAppStore((s) => s.settings.disabledSubjects);
   const updateSettings = useAppStore((s) => s.updateSettings);
-  const optional = useMemo(() => LIBRARY_MODULES.filter((m) => !isCoreSubject(m.id)).map((m) => m.id), []);
+  const library = useMemo(() => LIBRARY_MODULES.map((m) => m.id), []);
   // Coming back (or after a relaunch): what's on now, unless that's everything (nothing picked yet).
   const [picked, setPicked] = useState<Set<string>>(() =>
-    disabled.length ? new Set(optional.filter((id) => !disabled.includes(id))) : new Set(),
+    disabled.length ? new Set(library.filter((id) => !disabled.includes(id))) : new Set(),
   );
   const toggle = (id: string) =>
     setPicked((prev) => {
@@ -421,18 +421,18 @@ function SubjectsStep({ onBack, onNext }: { onBack: () => void; onNext: () => vo
       else next.add(id);
       return next;
     });
-  const off = optional.filter((id) => !picked.has(id));
+  const off = library.filter((id) => !picked.has(id));
   return (
     <View testID="onboarding-subjects">
       <Text variant="h2" style={styles.h}>
         Which subjects do you study?
       </Text>
       <Text muted style={styles.lead}>
-        Pick as many as you like. LarpLess then only chooses between these and the outlined core subjects, which makes
-        its labels more accurate. You can change them any time on the Subjects page.
+        Pick as many as you like. LarpLess then only chooses between these, which makes its labels more accurate.
+        You can change them any time on the Subjects page.
       </Text>
       <Text variant="small" testID="onboarding-subjects-count" style={styles.presets}>
-        {picked.size ? `${picked.size} picked, plus ${CORE_SUBJECT_NAMES.length} core subjects` : 'Nothing picked yet: every subject stays on'}
+        {picked.size ? `${picked.size} picked` : 'Nothing picked yet: every subject stays on'}
       </Text>
       <SubjectLibrary testID="onboarding-library" disabled={off} onToggle={toggle} />
       <View style={styles.actions}>

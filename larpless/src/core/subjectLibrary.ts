@@ -4,9 +4,10 @@
  * Keywords are classifier hints (topics, jargon, tools, course-code prefixes). Colours skip gray/red, which
  * mean "away"/"distracted". Pure data: no imports except types.
  *
- * Eight core subjects (CORE_SUBJECT_NAMES) are always on (#35). The rest can be turned off. A group's
- * `general` subject is the catch-all for its area: when a more specific subject of that group is off, its
- * screens are labelled with the general one (rollUpSubject) instead of whichever other subject looks closest.
+ * Any subject can be turned off, as long as one stays on (own courses count). A group's `general`
+ * subject is the catch-all for its area: while it's on and a more specific subject of that group is off, that
+ * subject's screens are labelled with the general one (rollUpSubject) instead of whichever other subject looks
+ * closest.
  */
 import type { StudyModule, TagColor } from '../contracts/domain';
 
@@ -19,22 +20,10 @@ export interface LibrarySubject {
 
 export interface SubjectGroup {
   title: string;
-  /** The group's catch-all subject (a core subject in `presets`): subjects of this group that are off count as it. */
+  /** The group's catch-all subject (one of `presets`): while it's on, subjects of this group that are off count as it. */
   general?: string;
   presets: LibrarySubject[];
 }
-
-/** Always detected: they can't be turned off, so the common subjects are never missing (#35). */
-export const CORE_SUBJECT_NAMES = [
-  'Biology',
-  'Chemistry',
-  'Physics',
-  'Maths',
-  'Programming',
-  'History',
-  'Literature',
-  'Economics',
-] as const;
 
 export const SUBJECT_GROUPS: SubjectGroup[] = [
   {
@@ -172,13 +161,6 @@ export function allSubjects(userCourses: readonly StudyModule[]): StudyModule[] 
   return [...userCourses, ...LIBRARY_MODULES.filter((m) => !taken.has(m.name.toLowerCase()))];
 }
 
-const CORE_IDS: ReadonlySet<string> = new Set(CORE_SUBJECT_NAMES.map(librarySubjectId));
-
-/** True for the library subjects that are always on. */
-export function isCoreSubject(id: string): boolean {
-  return CORE_IDS.has(id);
-}
-
 /** Library subject id → the id of its group's general subject (Algorithms → Programming). */
 const GENERAL_OF: ReadonlyMap<string, string> = new Map(
   SUBJECT_GROUPS.flatMap((g) => {
@@ -188,22 +170,28 @@ const GENERAL_OF: ReadonlyMap<string, string> = new Map(
   }),
 );
 
+const GROUP_OF: ReadonlyMap<string, string> = (() => {
+  const out = new Map<string, string>();
+  for (const g of SUBJECT_GROUPS) for (const s of g.presets) if (!out.has(librarySubjectId(s.name))) out.set(librarySubjectId(s.name), g.title);
+  return out;
+})();
+
+/** The SUBJECT_GROUPS title a library subject first appears under (Calculus → "Maths"), or null (own courses). */
+export function subjectGroupOf(id: string): string | null {
+  return GROUP_OF.get(id) ?? null;
+}
+
 /** The general subject a library subject rolls up to while it's off, or null (most subjects have none). */
 export function generalSubjectId(id: string): string | null {
   return GENERAL_OF.get(id) ?? null;
 }
 
-/** `disabledIds` without the core subjects, which can't be off (an older save may list one). */
-function offSet(disabledIds: readonly string[]): Set<string> {
-  return new Set(disabledIds.filter((id) => !isCoreSubject(id)));
-}
-
 /**
- * The subjects time may be labelled with: `all` minus the ids in `disabledIds`. Core subjects are always in.
- * Never empty: if nothing would be left (a user course shadows every core name and the rest is off), all are used.
+ * The subjects time may be labelled with: `all` minus the ids in `disabledIds`. Never empty: if nothing would be
+ * left (a hand-edited save, or the last courses that were on got deleted), all are used.
  */
 export function detectableSubjects(all: readonly StudyModule[], disabledIds: readonly string[]): StudyModule[] {
-  const off = offSet(disabledIds);
+  const off = new Set(disabledIds);
   if (off.size === 0) return [...all];
   const on = all.filter((m) => !off.has(m.id));
   return on.length ? on : [...all];
@@ -213,19 +201,20 @@ export function detectableSubjects(all: readonly StudyModule[], disabledIds: rea
  * The subjects the classifier compares: the detectable ones, plus library subjects that are off but have a
  * general subject that is on. Those stay in as hidden candidates so their screens are still recognised, and
  * rollUpSubject() relabels them. Dropping them instead sends their screens to whichever other subject looks
- * closest (bench.py --rollup: 13 of 19 screens reach the right core subject when dropped, 18 of 19 when hidden).
+ * closest (bench.py --rollup: 13 of 19 screens reach the right general subject when dropped, 18 of 19 when hidden).
+ * With the general subject off too, the group's off subjects are simply left out.
  */
 export function candidateSubjects(all: readonly StudyModule[], disabledIds: readonly string[]): StudyModule[] {
-  const off = offSet(disabledIds);
+  const off = new Set(disabledIds);
   if (off.size === 0) return [...all];
   const on = new Set(all.filter((m) => !off.has(m.id)).map((m) => m.id));
   if (on.size === 0) return [...all];
   return all.filter((m) => on.has(m.id) || on.has(generalSubjectId(m.id) ?? ''));
 }
 
-/** The subject time on `id` is labelled with: `id` itself, or its general subject while `id` is off. */
+/** The subject time on `id` is labelled with: `id` itself, or its general subject while `id` is off and that one is on. */
 export function rollUpSubject(id: string, all: readonly StudyModule[], disabledIds: readonly string[]): string {
-  if (!offSet(disabledIds).has(id)) return id;
+  if (!disabledIds.includes(id)) return id;
   const general = generalSubjectId(id);
-  return general && all.some((m) => m.id === general) ? general : id;
+  return general && !disabledIds.includes(general) && all.some((m) => m.id === general) ? general : id;
 }

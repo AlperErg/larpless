@@ -13,7 +13,7 @@ with --ocr vision, the default there):
     ...bench.py --dir holdout                                   # the frozen holdout (score once, never tune)
     ...bench.py --subjects-n 3,5,8,15,46 --ablation             # few-module simulation + channel ablation (#28)
     ...bench.py --composite                                     # study screens with a Spotify/Discord/YouTube window on top
-    ...bench.py --rollup                                        # optional subjects off: do their screens reach the core subject? (#35)
+    ...bench.py --rollup                                        # specific subjects off: do their screens reach the general one? (#35)
     ...bench.py --lang es --dir es                              # Spanish screens: es-ES OCR, Spanish keywords, multilingual text model
     ...bench.py --my-subjects                                   # only the subjects the study screens use are on (app roll-up rules)
     ...bench.py --subjects my-subjects.json                     # the subjects someone ticked in onboarding (JSON list of names)
@@ -77,9 +77,9 @@ p.add_argument("--course-base", action="store_true",
                help="with --courses: experiment where each custom course borrows its closest library subject's image score")
 p.add_argument("--my-subjects", action="store_true",
                help="as if the user had ticked, in onboarding, every library subject the bench's study screenshots use. "
-                    "Applied like the app (subjectLibrary.ts candidateSubjects + rollUpSubject): core subjects stay on, "
-                    "a subject that is off with a general subject stays a hidden candidate relabelled as it, the others "
-                    "can't be chosen; the study gate still uses every library image prompt")
+                    "Applied like the app (subjectLibrary.ts candidateSubjects + rollUpSubject): a subject that is off "
+                    "whose general subject is on stays a hidden candidate relabelled as it, the others can't be chosen; "
+                    "the study gate still uses every library image prompt")
 p.add_argument("--subjects", metavar="PATH",
                help='like --my-subjects, with the ticked subjects from a JSON list of names, e.g. ["Calculus", "Law"]')
 p.add_argument("--codes-need-digits", action="store_true",
@@ -94,8 +94,8 @@ p.add_argument("--seed", type=int, default=0)
 p.add_argument("--ablation", action="store_true",
                help="subject accuracy with each channel combination (image / text / keywords), app weights renormalised")
 p.add_argument("--rollup", action="store_true",
-               help="core-subject simulation (#35): turn optional subjects off (the Computing ones, the Maths ones, then "
-                    "all of them) and score every study screen against where it should land: its own subject if still "
+               help="roll-up simulation (#35): turn specific subjects off (the Computing ones, the Maths ones, then "
+                    "everything but the general subjects) and score every study screen against where it should land: its own subject if still "
                     "on, else its area's general subject (Algorithms -> Programming). Compares dropping the "
                     "subjects that are off with keeping them as hidden candidates that are relabelled (the app)")
 p.add_argument("--composite", nargs="?", const="spotify,discord-public,youtube-home", metavar="NAMES",
@@ -561,13 +561,13 @@ def ablation_report(items: list[dict]) -> None:
 
 
 # --------------------------------------------------------------------------------------------------
-# Core subjects and roll-up (--rollup)
+# Roll-up to general subjects (--rollup)
 # --------------------------------------------------------------------------------------------------
 
 
 def rollup_report(items: list[dict]) -> None:
-    """With optional subjects off, where do their screens go? Core subjects can't be off; a subject that is off
-    counts as its area's general subject (subjectLibrary.ts rollUpSubject). Two ways to get there:
+    """With specific subjects off, where do their screens go? The general subjects stay on here; a subject that
+    is off counts as its area's general subject (subjectLibrary.ts rollUpSubject). Two ways to get there:
       drop:   the subjects that are off can't be chosen; the best of the rest wins (what "off" did before #35)
       hidden: subjects with a general subject stay candidates, and a win is relabelled as the general one (the app)
     A screen whose subject is off and has no general subject has no right answer and is left out."""
@@ -577,11 +577,12 @@ def rollup_report(items: list[dict]) -> None:
     lib = len(SUBJECTS)
     names = [s["name"] for s in SUBJECTS]
     general = {s["name"]: s.get("general") for s in SUBJECTS}
-    core = np.array([bool(s.get("core")) for s in SUBJECTS])
+    generals = {g for g in general.values() if g}
+    keep_on = np.array([n in generals for n in names])
     group = np.array([s.get("group", "-") for s in SUBJECTS])
-    scenarios = [(f"{g} specifics off", (group == g) & ~core) for g in dict.fromkeys(group[[n in general and general[n] is not None for n in names]])]
-    scenarios.append(("only the core subjects on", ~core))
-    print(f"\nROLL-UP ({len(study)} study screens, app params). Core: {', '.join(n for n, c in zip(names, core) if c)}")
+    scenarios = [(f"{g} specifics off", (group == g) & ~keep_on) for g in dict.fromkeys(group[[n in general and general[n] is not None for n in names]])]
+    scenarios.append(("only the general subjects on", ~keep_on))
+    print(f"\nROLL-UP ({len(study)} study screens, app params). Kept on: {', '.join(n for n, c in zip(names, keep_on) if c)}")
     for title, off in scenarios:
         is_off = {n: bool(o) for n, o in zip(names, off)}
         landing = lambda n: general.get(n) if is_off.get(n) else n  # noqa: E731
@@ -785,11 +786,11 @@ def main() -> None:
             # a library subject whose screenshots all belong to custom courses is covered by them.
             ticked = {expected_label(f) for f in files if not (courses and sides[f].get("course") in courses)} - {NOT_STUDY}
         global OFF_DROP, LANDING
-        on = {s["name"] for s in SUBJECTS if s["name"] in ticked or s.get("core")}
+        on = {s["name"] for s in SUBJECTS if s["name"] in ticked}
         off = [s for s in SUBJECTS if s["name"] not in on]
-        LANDING = {s["name"]: s["general"] for s in off if s.get("general")}
-        OFF_DROP = np.array([s["name"] not in on and not s.get("general") for s in SUBJECTS])
-        print(f"  subjects on ({len(on)} of {len(SUBJECTS)}, core included): {', '.join(sorted(on))}")
+        LANDING = {s["name"]: s["general"] for s in off if s.get("general") in on}
+        OFF_DROP = np.array([s["name"] not in on and s["name"] not in LANDING for s in SUBJECTS])
+        print(f"  subjects on ({len(on)} of {len(SUBJECTS)}): {', '.join(sorted(on))}")
         print(f"  hidden, relabelled: {len(LANDING)} · can't be chosen: {int(OFF_DROP.sum())}")
     if args.course_base:
         # A course's closest library subject is the prefix of its screenshots (what the user would pick).

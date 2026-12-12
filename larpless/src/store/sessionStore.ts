@@ -10,8 +10,10 @@ import type { SessionController } from '../core/sessionController';
 import { fixtureChunks } from '../fixtures/data';
 import { native } from '../native';
 import { appDb, upsertSessionSummary, useAppStore } from './appStore';
+import { todaysGoalSubjects } from './goalSource';
 import { useOllamaStore } from './ollamaStore';
 import { localizeModules } from '../core/screenLanguage';
+import { goalCandidateIds } from '../core/goals';
 import { allSubjects, candidateSubjects, rollUpSubject } from '../core/subjectLibrary';
 
 export const initialSessionState: SessionStoreState = {
@@ -64,6 +66,13 @@ export function getSessionController(): SessionController {
         getPower: () => effectiveProfile(settings().powerProfile),
         screenModel: createScreenModelStep({ api: native.screenModel, now: Date.now, language: () => settings().screenLanguage }),
         screenModelOnly: () => isClassifierMode(),
+        // Today's open goals tip close subject calls towards them (never the study/distraction call).
+        goalSubjects: () => {
+          const { modules, settings: s } = useAppStore.getState();
+          const all = allSubjects(modules);
+          const rollUp = (id: string) => rollUpSubject(id, all, s.disabledSubjects);
+          return goalCandidateIds(todaysGoalSubjects(), candidateSubjects(all, s.disabledSubjects), rollUp);
+        },
       }),
       (id) => {
         const { modules, settings: s } = useAppStore.getState();
