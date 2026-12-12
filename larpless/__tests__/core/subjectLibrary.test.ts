@@ -3,10 +3,8 @@ import type { ClassifyResult } from '../../src/core/classifier';
 import {
   allSubjects,
   candidateSubjects,
-  CORE_SUBJECT_NAMES,
   detectableSubjects,
   generalSubjectId,
-  isCoreSubject,
   LIBRARY_MODULES,
   librarySubjectId,
   rollUpSubject,
@@ -19,24 +17,7 @@ import { fixtureModules } from '../../src/fixtures/data';
 const id = librarySubjectId;
 const names = (mods: { name: string }[]) => mods.map((m) => m.name);
 
-describe('core subjects (#35)', () => {
-  it('are the eight common subjects, all in the library', () => {
-    expect([...CORE_SUBJECT_NAMES]).toEqual([
-      'Biology',
-      'Chemistry',
-      'Physics',
-      'Maths',
-      'Programming',
-      'History',
-      'Literature',
-      'Economics',
-    ]);
-    expect(CORE_SUBJECT_NAMES.filter((n) => !names(LIBRARY_MODULES).includes(n))).toEqual([]);
-    expect(isCoreSubject(id('Biology'))).toBe(true);
-    expect(isCoreSubject(id('Astronomy'))).toBe(false);
-    expect(isCoreSubject('mod_thesis')).toBe(false);
-  });
-
+describe('general subjects (#35)', () => {
   it('Programming keeps the id it had as "Coding" and "Computer Science", so saved sessions still resolve', () => {
     expect(id('Programming')).toBe('lib_coding');
     expect(names(LIBRARY_MODULES)).not.toContain('Coding');
@@ -44,7 +25,7 @@ describe('core subjects (#35)', () => {
     expect(new Set(LIBRARY_MODULES.map((m) => m.id)).size).toBe(LIBRARY_MODULES.length);
   });
 
-  it('every general subject is a core subject, and only Maths and Computing subjects have one', () => {
+  it('only Maths and Computing subjects have a general subject: Maths or Programming', () => {
     const withGeneral = LIBRARY_MODULES.filter((m) => generalSubjectId(m.id));
     expect(new Set(withGeneral.map((m) => generalSubjectId(m.id)))).toEqual(new Set([id('Maths'), id('Programming')]));
     expect(generalSubjectId(id('Algorithms'))).toBe(id('Programming'));
@@ -135,9 +116,12 @@ describe('detectableSubjects', () => {
     expect(names(on)).not.toContain('Thesis');
   });
 
-  it('keeps core subjects on, whatever the list says', () => {
-    const on = detectableSubjects(all, all.map((m) => m.id));
-    expect(names(on)).toEqual([...CORE_SUBJECT_NAMES]);
+  it('any subject can be off, the former core ones included', () => {
+    const on = detectableSubjects(all, [id('Biology'), id('Maths'), id('Programming')]);
+    expect(names(on)).not.toContain('Biology');
+    expect(names(on)).not.toContain('Maths');
+    expect(names(on)).not.toContain('Programming');
+    expect(on).toHaveLength(all.length - 3);
   });
 
   it('ignores unknown ids, and uses everything when nothing would be left', () => {
@@ -158,10 +142,21 @@ describe('subjects that are off roll up to their general subject', () => {
     expect(candidateSubjects(all, [])).toEqual(all);
   });
 
-  it('with only the core subjects on, every Maths and Computing subject is still compared', () => {
-    const candidates = candidateSubjects(all, all.map((m) => m.id));
-    const expected = LIBRARY_MODULES.filter((m) => isCoreSubject(m.id) || generalSubjectId(m.id));
+  it('with only the general subjects on, every Maths and Computing subject is still compared', () => {
+    const generals = new Set([id('Maths'), id('Programming')]);
+    const candidates = candidateSubjects(all, all.filter((m) => !generals.has(m.id)).map((m) => m.id));
+    const expected = LIBRARY_MODULES.filter((m) => generals.has(m.id) || generalSubjectId(m.id));
     expect(names(candidates)).toEqual(names(expected));
+  });
+
+  it('with the general subject off as well, its group\'s off subjects are left out and keep their own label', () => {
+    const offToo = [...off, id('Programming')];
+    const candidates = names(candidateSubjects(all, offToo));
+    expect(candidates).not.toContain('Algorithms');
+    expect(candidates).not.toContain('Programming');
+    expect(candidates).toEqual(expect.arrayContaining(['Calculus', 'Maths', 'Operating Systems']));
+    expect(rollUpSubject(id('Algorithms'), all, offToo)).toBe(id('Algorithms'));
+    expect(rollUpSubject(id('Calculus'), all, offToo)).toBe(id('Maths'));
   });
 
   it('labels an off subject as its general subject, and leaves the rest alone', () => {

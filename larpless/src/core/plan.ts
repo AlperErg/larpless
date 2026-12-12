@@ -171,6 +171,19 @@ export function planProgress(plan: DayPlan, seconds: Readonly<Record<string, num
   return { done, total: plan.items.length, doneS, targetS };
 }
 
+/**
+ * Subjects with a goal still open today: a subject item that isn't ticked by hand and hasn't reached its target,
+ * in plan order, each subject once. The classifier leans towards these (core/goals.ts).
+ */
+export function activeGoalSubjects(plan: DayPlan, seconds: Readonly<Record<string, number>>): string[] {
+  const each = planItemsProgress(plan, seconds);
+  const out: string[] = [];
+  for (const item of plan.items) {
+    if (item.moduleId && !each.get(item.id)?.done && !out.includes(item.moduleId)) out.push(item.moduleId);
+  }
+  return out;
+}
+
 /** Every item done (an empty plan isn't complete). */
 export function isPlanComplete(plan: DayPlan, seconds: Readonly<Record<string, number>>): boolean {
   const p = planProgress(plan, seconds);

@@ -4,7 +4,7 @@ import { act, create } from 'react-test-renderer';
 import type { ReactTestInstance, ReactTestRenderer } from 'react-test-renderer';
 import type { StudyModule } from '../../src/contracts/domain';
 import { initialAppState, useAppStore } from '../../src/store/appStore';
-import { CORE_SUBJECT_NAMES, isCoreSubject, LIBRARY_MODULES, librarySubjectId } from '../../src/core/subjectLibrary';
+import { LIBRARY_MODULES, librarySubjectId } from '../../src/core/subjectLibrary';
 import { nextTagColor, toggleSubject } from '../../src/ui/lib/modules';
 import { GUIDE_KEYWORDS_URL } from '../../src/ui/lib/links';
 import { ModulesPage } from '../../src/ui/pages/ModulesPage';
@@ -276,17 +276,37 @@ describe('Choosing which subjects are detected', () => {
     act(() => r.unmount());
   });
 
-  it('core subjects are not switches and stay on (#35)', async () => {
+  it('every subject is a switch, the former core ones included', async () => {
     const r = render();
     const switches = (name: string) =>
       r.root.findAll((n) => n.props.testID === `subject-${name}` && typeof n.props.onPress === 'function');
-    for (const name of CORE_SUBJECT_NAMES) expect(switches(name)).toHaveLength(0);
-    expect(switches('Astronomy').length).toBeGreaterThan(0);
+    for (const m of LIBRARY_MODULES) expect(switches(m.name).length).toBeGreaterThan(0);
+    await press(r, 'subject-Biology');
+    expect(disabled()).toEqual([librarySubjectId('Biology')]);
+    act(() => r.unmount());
+  });
 
-    // Everything that can be turned off is off: the eight core subjects still count as on.
-    const everything = LIBRARY_MODULES.map((m) => m.id);
-    act(() => useAppStore.setState({ settings: { ...useAppStore.getState().settings, disabledSubjects: everything } }));
-    expect(count(r)).toBe(`${CORE_SUBJECT_NAMES.length} of ${LIBRARY_MODULES.length} on`);
+  it('one subject on is enough, but the last one stays on, own courses counted', async () => {
+    act(() => useAppStore.setState({ modules: courses }));
+    const total = LIBRARY_MODULES.length + courses.length;
+    // Everything off except Biology and Thesis.
+    const keep = new Set([librarySubjectId('Biology'), 'mod_thesis']);
+    const rest = [...LIBRARY_MODULES.map((m) => m.id), ...courses.map((c) => c.id)].filter((x) => !keep.has(x));
+    act(() => useAppStore.setState({ settings: { ...useAppStore.getState().settings, disabledSubjects: rest } }));
+    const r = render();
+    expect(count(r)).toBe(`2 of ${total} on`);
+
+    await press(r, 'subject-Biology');
+    expect(disabled()).toEqual([...rest, librarySubjectId('Biology')]);
+    expect(count(r)).toBe(`1 of ${total} on`);
+    await press(r, 'subject-Thesis');
+    expect(disabled()).toEqual([...rest, librarySubjectId('Biology')]);
+    expect(count(r)).toBe('Keep at least one subject on.');
+
+    // Turning one back on is always allowed, and clears the warning.
+    await press(r, 'subject-Astronomy');
+    expect(disabled()).not.toContain(librarySubjectId('Astronomy'));
+    expect(count(r)).toBe(`2 of ${total} on`);
     act(() => r.unmount());
   });
 
@@ -299,10 +319,10 @@ describe('Choosing which subjects are detected', () => {
   });
 
   it('Turn all on resets', async () => {
-    const optional = LIBRARY_MODULES.filter((m) => !isCoreSubject(m.id)).map((m) => m.id);
-    act(() => useAppStore.setState({ settings: { ...useAppStore.getState().settings, disabledSubjects: optional } }));
+    const off = LIBRARY_MODULES.slice(1).map((m) => m.id);
+    act(() => useAppStore.setState({ settings: { ...useAppStore.getState().settings, disabledSubjects: off } }));
     const r = render();
-    expect(count(r)).toBe(`${CORE_SUBJECT_NAMES.length} of ${LIBRARY_MODULES.length} on`);
+    expect(count(r)).toBe(`1 of ${LIBRARY_MODULES.length} on`);
 
     await press(r, 'modules-all-on');
     expect(disabled()).toEqual([]);
@@ -311,14 +331,20 @@ describe('Choosing which subjects are detected', () => {
   });
 
   it('toggleSubject drops ids of subjects that no longer exist', () => {
-    expect(toggleSubject(['mod_gone', 'a'], 'b', ['a', 'b', 'c'])).toEqual(['a', 'b']);
-    expect(toggleSubject(['a', 'b'], 'b', ['a', 'b', 'c'])).toEqual(['a']);
-    expect(toggleSubject(['a', 'b'], 'c', ['a', 'b', 'c'])).toBeNull();
+    const ids = ['a', 'b', 'c', 'd', 'e'];
+    expect(toggleSubject(['mod_gone', 'a'], 'b', ids)).toEqual(['a', 'b']);
+    expect(toggleSubject(['a', 'b'], 'b', ids)).toEqual(['a']);
   });
 
-  it('toggleSubject never turns a core subject off, and drops one an older save turned off', () => {
+  it('toggleSubject turns off any kind of subject but never the last one on', () => {
     const bio = librarySubjectId('Biology');
-    expect(toggleSubject(['a'], bio, ['a', 'b', bio])).toEqual(['a']);
-    expect(toggleSubject(['a', bio], 'b', ['a', 'b', 'c', bio])).toEqual(['a', 'b']);
+    const ids = ['a', 'mod_x', bio];
+    expect(toggleSubject(['a'], bio, ids)).toEqual(['a', bio]);
+    expect(toggleSubject(['a', bio], 'mod_x', ids)).toBeNull();
+    expect(toggleSubject(['a', 'mod_x'], bio, ids)).toBeNull();
+    // A stale id doesn't count as one that's off.
+    expect(toggleSubject(['a', 'mod_gone'], bio, ids)).toEqual(['a', bio]);
+    // Turning one on is always fine.
+    expect(toggleSubject(['a', bio], bio, ids)).toEqual(['a']);
   });
 });

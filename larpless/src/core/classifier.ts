@@ -13,6 +13,7 @@
  */
 import type { ScreenVerdict, StudyModule } from '../contracts/domain';
 import type { CaptureOptions, NativeApis, ScreenSnapshot } from '../contracts/native';
+import { preferGoalSubject } from './goals';
 import type { OllamaClient } from './ollama';
 import { BEHIND_WINDOWS } from './powerProfile';
 import type { PowerSpec } from './powerProfile';
@@ -61,6 +62,11 @@ export interface ClassifierDeps {
    * is never run. Read on every call.
    */
   screenModelOnly?: () => boolean;
+  /**
+   * Subject ids with an open goal on today's plan (and hidden subjects that count towards one). They're favoured
+   * when the subject is a close call, never in the study/distraction decision (core/goals.ts). Read on every call.
+   */
+  goalSubjects?: () => readonly string[];
 }
 
 /** Why there's no verdict (the chunk becomes `unknown`). */
@@ -250,8 +256,9 @@ interface Flight {
   followUp?: Promise<ClassifyResult>;
 }
 
-export function createClassifier({ native, ollama, now, config, getPower, screenModel, screenModelOnly }: ClassifierDeps): Classifier {
+export function createClassifier({ native, ollama, now, config, getPower, screenModel, screenModelOnly, goalSubjects }: ClassifierDeps): Classifier {
   const embedOnly = () => screenModelOnly?.() ?? false;
+  const goals = () => goalSubjects?.() ?? [];
   let previous: ScreenVerdict | null = null;
   let previousApp: string | null = null;
   let previousKey: string | null = null;
@@ -304,7 +311,7 @@ export function createClassifier({ native, ollama, now, config, getPower, screen
       const deadline = new Promise<never>((_, reject) => {
         timer = setTimeout(() => reject(new Error('screen model timeout')), Math.max(0, ceilingMs() - (now() - started)));
       });
-      const r = await Promise.race([screenModel.classify(modules, { maxWidth }), deadline]);
+      const r = await Promise.race([screenModel.classify(modules, { maxWidth, goals: goals() }), deadline]);
       const snapApp = r.window.appName ?? appName;
       const snapKey = windowKey(snapApp, r.window.windowTitle);
       const verdict = r.verdict && isFinalAlone(r.verdict) ? r.verdict : null;
@@ -368,7 +375,7 @@ export function createClassifier({ native, ollama, now, config, getPower, screen
         : spec
           ? await ollama.classify(snap, modules, { timeoutMs: left, keepAlive: spec.keepAlive })
           : await ollama.classify(snap, modules, { timeoutMs: left });
-      const verdict = raw ? guessStudy(raw, modules, snapApp, snapTitle) : raw;
+      const verdict = raw ? preferGoalSubject(guessStudy(raw, modules, snapApp, snapTitle), modules, goals(), snapApp, snapTitle) : raw;
       if (verdict && snapTitle !== null) {
         cache = { appName: snapApp, windowTitle: snapTitle, verdict, at: now(), ttlMs: cacheTtl() };
       }

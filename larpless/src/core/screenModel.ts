@@ -12,6 +12,9 @@
  *              (alpha, when OCR found text) and softmax(hits / tKw) (beta, when any keyword matched)
  *   confidence = P(study) * P(subject)   (or 1 - P(study) for "not study")
  *
+ * Today's open goals (core/goals.ts) weight their subjects' P(subject) by GOAL_PRIOR. That happens after the gate,
+ * so it never changes whether a screen is study; bench.py has no goals and scores the plain fusion.
+ *
  * v2 parameters come from 18 real screenshots and still win on 54 (30 study screens, 24 distractions):
  * leave-one-out top-1 94% with library subjects, 87% with a custom course that has no keywords (94% with
  * keywords), study vs distraction 54/54.
@@ -22,6 +25,7 @@
  */
 import type { ScreenLanguage, ScreenVerdict, StudyModule } from '../contracts/domain';
 import type { ActiveWindow, ScreenModelApi, ScreenModelFile, ScreenModelInput, ScreenModelScores } from '../contracts/native';
+import { GOAL_PRIOR } from './goals';
 import { localDistractions, OCR_LANGUAGE } from './screenLanguage';
 
 /**
@@ -120,11 +124,15 @@ function softmax(values: number[], t: number): number[] {
 
 const sigmoid = (x: number) => 1 / (1 + Math.exp(-x));
 
-/** Scores → verdict, or null when nothing can be said (no module has an image prompt and there's no text). */
+/**
+ * Scores → verdict, or null when nothing can be said (no module has an image prompt and there's no text).
+ * `goals`: ids whose subject probability is weighted by GOAL_PRIOR once the screen has been judged study.
+ */
 export function fuseScores(
   scores: Pick<ScreenModelScores, 'image' | 'text' | 'ocrChars'> & Partial<Pick<ScreenModelScores, 'keywords'>>,
   modules: Pick<StudyModule, 'id'>[],
   p = FUSION,
+  goals: readonly string[] = [],
 ): ScreenVerdict | null {
   const entries = Object.entries(scores.image);
   const study = maxOf(entries.filter(([k]) => k.startsWith('study:')).map(([, v]) => v));
@@ -168,7 +176,12 @@ export function fuseScores(
   if (maxHits > 0 && p.beta > 0) parts.push({ w: p.beta, probs: softmax(hits, p.tKw) });
   const total = parts.reduce((n, x) => n + x.w, 0);
   if (!parts.length || total <= 0) return null;
-  const probs = modules.map((_, i) => parts.reduce((n, x) => n + x.w * x.probs[i], 0) / total);
+  const fused = modules.map((_, i) => parts.reduce((n, x) => n + x.w * x.probs[i], 0) / total);
+  // Goals tip the subject choice only: the gate above has already decided this screen is study.
+  const goal = new Set(goals);
+  const weighted = goal.size ? fused.map((v, i) => (goal.has(modules[i].id) ? v * GOAL_PRIOR : v)) : fused;
+  const sum = weighted.reduce((a, b) => a + b, 0);
+  const probs = sum > 0 ? weighted.map((v) => v / sum) : fused;
   let best = 0;
   probs.forEach((v, i) => {
     if (v > probs[best]) best = i;
@@ -187,7 +200,8 @@ export interface ScreenModelResult {
 export interface ScreenModelStep {
   /** Installed and supported on this platform. Cheap: cached between calls. */
   ready(): Promise<boolean>;
-  classify(modules: StudyModule[], opts: { maxWidth: number }): Promise<ScreenModelResult>;
+  /** `goals`: subject ids with an open goal today, favoured in the subject choice (see fuseScores). */
+  classify(modules: StudyModule[], opts: { maxWidth: number; goals?: readonly string[] }): Promise<ScreenModelResult>;
   unload(): Promise<void>;
 }
 
@@ -218,7 +232,7 @@ export function createScreenModelStep(deps: {
       }
       return installed;
     },
-    async classify(modules, { maxWidth }) {
+    async classify(modules, { maxWidth, goals = [] }) {
       const started = deps.now();
       const language = deps.language?.() ?? 'en';
       const scores = await deps.api.classify({
@@ -226,7 +240,7 @@ export function createScreenModelStep(deps: {
         ocrLanguage: OCR_LANGUAGE[language],
         texts: screenModelTexts(modules, language),
       });
-      const verdict = fuseScores(scores, modules);
+      const verdict = fuseScores(scores, modules, FUSION, goals);
       const tookMs = Math.max(0, deps.now() - started);
       const label = verdict ? (verdict.studying ? modules.find((m) => m.id === verdict.moduleId)?.name : 'Not study') : 'none';
       // PRIVACY: timings, sizes and the label only; never the title or screen text.

@@ -200,19 +200,22 @@ describe('onboarding: screen language and subjects', () => {
     act(() => r.unmount());
   });
 
-  it('turns off every optional subject that was not picked, never a core one', async () => {
+  it('turns off every subject that was not picked, the former core ones included', async () => {
     const r = await toLanguage();
     await press(r, 'onboarding-next'); // language
     expect(byTestID(r, 'onboarding-next').props.title).toBe('Skip: detect every subject');
     await press(r, 'subject-Calculus');
+    expect(textOf(r)).toContain('1 picked');
+    expect(byTestID(r, 'onboarding-next').props.title).toBe('Continue');
     await press(r, 'subject-Law');
-    expect(textOf(r)).toContain('2 picked, plus 8 core subjects');
-    expect(r.root.findAll((n) => n.props.testID === 'subject-Biology' && typeof n.props.onPress === 'function')).toHaveLength(0);
+    await press(r, 'subject-Biology');
+    expect(textOf(r)).toContain('3 picked');
     await press(r, 'onboarding-next');
     const off = useAppStore.getState().settings.disabledSubjects;
     expect(off).not.toContain('lib_calculus');
     expect(off).not.toContain('lib_law');
     expect(off).not.toContain('lib_biology');
+    expect(off).toContain('lib_maths');
     expect(off).toContain('lib_astronomy');
     expect(has(r, 'onboarding-modules')).toBe(true);
     act(() => r.unmount());
@@ -230,11 +233,11 @@ describe('onboarding: screen language and subjects', () => {
   it('coming back shows the subjects already picked', async () => {
     const r = await toLanguage();
     await press(r, 'onboarding-next'); // language
-    await press(r, 'subject-Astronomy');
+    for (const name of ['Astronomy', 'Law', 'Design']) await press(r, `subject-${name}`);
     await press(r, 'onboarding-next');
     const back = r.root.findAll((n) => n.props.title === 'Back' && typeof n.props.onPress === 'function')[0];
     await act(async () => back.props.onPress());
-    expect(textOf(r)).toContain('1 picked, plus 8 core subjects');
+    expect(textOf(r)).toContain('3 picked');
     act(() => r.unmount());
   });
 });
