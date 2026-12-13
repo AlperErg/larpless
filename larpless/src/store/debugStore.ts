@@ -95,6 +95,15 @@ export const useDebugStore = create<DebugState>()((set) => ({
 
 const push = (e: NewEvent<DebugScreenEvent>) => useDebugStore.getState().push(e);
 
+/** Runs a recording step; a bug in it must never change what the session gets. */
+function record(fn: () => void): void {
+  try {
+    fn();
+  } catch (e) {
+    console.warn('[debug] recording failed:', e instanceof Error ? e.message : String(e));
+  }
+}
+
 function pickVerdict(v: ScreenVerdict | null | undefined): DebugVerdict | null {
   if (!v) return null;
   const { studying, moduleId, activity, confidence, source } = v;
@@ -112,7 +121,7 @@ export function tapClassifier<C extends Pick<Classifier, 'classifyCurrent'>>(inn
     ...inner,
     async classifyCurrent(...args: Parameters<Classifier['classifyCurrent']>) {
       const r = await inner.classifyCurrent(...args);
-      push({
+      record(() => push({
         kind: 'check',
         verdict: pickVerdict(r.verdict),
         appName: r.appName,
@@ -122,7 +131,7 @@ export function tapClassifier<C extends Pick<Classifier, 'classifyCurrent'>>(inn
         ...(r.unsure ? { unsure: true } : {}),
         ...(r.fellBehind ? { fellBehind: true } : {}),
         ...(r.gen !== undefined ? { gen: r.gen } : {}),
-      });
+      }));
       return r;
     },
   };
@@ -139,7 +148,7 @@ export function tapOllama<O extends Pick<OllamaClient, 'classify'> & Partial<Pic
       const t0 = now();
       const { width, height } = args[0];
       const v = await inner.classify(...args);
-      push({ kind: 'vlm', input: 'screen', tookMs: Math.max(0, now() - t0), verdict: pickVerdict(v), width, height });
+      record(() => push({ kind: 'vlm', input: 'screen', tookMs: Math.max(0, now() - t0), verdict: pickVerdict(v), width, height }));
       return v;
     },
   };
@@ -148,22 +157,43 @@ export function tapOllama<O extends Pick<OllamaClient, 'classify'> & Partial<Pic
     out.classifyTitle = async (...args: Parameters<OllamaClient['classifyTitle']>) => {
       const t0 = now();
       const v = await title.apply(inner, args);
-      push({ kind: 'vlm', input: 'title', tookMs: Math.max(0, now() - t0), verdict: pickVerdict(v) });
+      record(() => push({ kind: 'vlm', input: 'title', tookMs: Math.max(0, now() - t0), verdict: pickVerdict(v) }));
       return v;
     };
   }
   return out;
 }
 
-/** `api`, reporting each classify's scores (window fields dropped) and the verdict fuseScores makes of them. */
+/**
+ * `api`, reporting each classify's scores (window fields dropped) and the verdict fuseScores makes of them.
+ * Only the native call's outcome reaches the caller: recording never turns a result into a rejection.
+ */
 export function tapScreenModel(api: ScreenModelApi, now: () => number = Date.now): ScreenModelApi {
   return {
     ...api,
     async classify(input) {
       const t0 = now();
-      const modules = input.texts.filter((t) => !t.id.startsWith('distract:')).map((t) => ({ id: t.id }));
+      let s: ScreenModelScores;
       try {
-        const s = await api.classify(input);
+        s = await api.classify(input);
+      } catch (e) {
+        record(() =>
+          push({
+            kind: 'screenModel',
+            tookMs: Math.max(0, now() - t0),
+            error: errorCode(e),
+            verdict: null,
+            image: {},
+            text: null,
+            keywords: null,
+            ocrChars: 0,
+            timings: null,
+          }),
+        );
+        throw e;
+      }
+      record(() => {
+        const modules = input.texts.filter((t) => !t.id.startsWith('distract:')).map((t) => ({ id: t.id }));
         push({
           kind: 'screenModel',
           tookMs: Math.max(0, now() - t0),
@@ -177,21 +207,8 @@ export function tapScreenModel(api: ScreenModelApi, now: () => number = Date.now
           width: s.width,
           height: s.height,
         });
-        return s;
-      } catch (e) {
-        push({
-          kind: 'screenModel',
-          tookMs: Math.max(0, now() - t0),
-          error: errorCode(e),
-          verdict: null,
-          image: {},
-          text: null,
-          keywords: null,
-          ocrChars: 0,
-          timings: null,
-        });
-        throw e;
-      }
+      });
+      return s;
     },
   };
 }
@@ -202,6 +219,8 @@ let unsubWebcam: (() => void) | null = null;
 export function watchWebcam(webcam: Pick<WebcamApi, 'onSample'>): void {
   if (unsubWebcam) return;
   unsubWebcam = webcam.onSample((s) =>
-    useDebugStore.getState().pushSample({ t: s.t, personPresent: s.personPresent, phoneVisible: s.phoneVisible, phoneScore: s.phoneScore }),
+    record(() =>
+      useDebugStore.getState().pushSample({ t: s.t, personPresent: s.personPresent, phoneVisible: s.phoneVisible, phoneScore: s.phoneScore }),
+    ),
   );
 }

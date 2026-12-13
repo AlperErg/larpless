@@ -10,7 +10,6 @@ import { allSubjects } from '../../core/subjectLibrary';
 import { useAppStore } from '../../store/appStore';
 import { useDebugStore } from '../../store/debugStore';
 import type { DebugScreenEvent, DebugVerdict } from '../../store/debugStore';
-import { useSessionStore } from '../../store/sessionStore';
 import { Button, ProgressBar, Tag, Text } from '../components';
 import { colors, fonts, radius, space, tag, themed } from '../theme';
 
@@ -136,7 +135,7 @@ export function LiveDebug() {
   const clear = useDebugStore((s) => s.clear);
   const modules = useAppStore((s) => s.modules);
   const mode = useAppStore((s) => s.settings.classifierMode);
-  const webcamOn = useSessionStore((s) => s.webcam.enabled);
+  const webcamSetting = useAppStore((s) => s.settings.webcamEnabled);
 
   const names = useMemo<Names>(() => {
     const byId = new Map(allSubjects(modules).map((m) => [m.id, m.name]));
@@ -171,7 +170,7 @@ export function LiveDebug() {
         </View>
       ) : (
         <Text variant="small" style={styles.empty}>
-          No checks yet. Start a session, or a demo session from the command palette, to see them here.
+          No checks yet. They appear during a real session (a demo session replays saved chunks and checks nothing).
         </Text>
       )}
 
@@ -203,9 +202,9 @@ export function LiveDebug() {
         </View>
       ) : (
         <Text variant="small" style={styles.empty}>
-          {webcamOn
-            ? 'No samples yet. The webcam runs during a session.'
-            : 'No samples. The webcam is off (Settings), or a demo session is running.'}
+          {webcamSetting
+            ? 'No samples yet. The webcam runs only during a real session (not a demo).'
+            : 'No samples. The webcam is off in Settings.'}
         </Text>
       )}
     </View>

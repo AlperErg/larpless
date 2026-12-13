@@ -111,6 +111,29 @@ describe('debug taps', () => {
     expect(JSON.stringify(good)).not.toContain('com.apple.Preview');
   });
 
+  it('never changes what the session gets when recording fails', async () => {
+    const realPush = useDebugStore.getState().push;
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    useDebugStore.setState({
+      push: () => {
+        throw new Error('boom');
+      },
+    });
+    try {
+      const result: ClassifyResult = { verdict: studying, tookScreenshot: false, appName: null, key: null };
+      const classifier: Pick<Classifier, 'classifyCurrent'> = { classifyCurrent: async () => result };
+      await expect(tapClassifier(classifier).classifyCurrent([])).resolves.toBe(result);
+
+      const scores = { image: {}, text: null, keywords: null, ocrChars: 0 } as unknown as ScreenModelScores;
+      const api = { classify: async () => scores } as unknown as ScreenModelApi;
+      await expect(tapScreenModel(api).classify({ maxWidth: 1280, texts: [] })).resolves.toBe(scores);
+      expect(warn).toHaveBeenCalled();
+    } finally {
+      useDebugStore.setState({ push: realPush });
+      warn.mockRestore();
+    }
+  });
+
   it('keeps only the newest events and samples', async () => {
     const inner: Pick<Classifier, 'classifyCurrent'> = {
       classifyCurrent: async () => ({ verdict: null, tookScreenshot: false, appName: null, key: null }),
