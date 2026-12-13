@@ -6,6 +6,7 @@ import { useMemo } from 'react';
 import { StyleSheet, View } from 'react-native';
 import type { TagColor } from '../../contracts/domain';
 import { TEXT_DISTRACTIONS } from '../../core/screenModel';
+import { localDistractions } from '../../core/screenLanguage';
 import { allSubjects } from '../../core/subjectLibrary';
 import { useAppStore } from '../../store/appStore';
 import { useDebugStore } from '../../store/debugStore';
@@ -49,7 +50,7 @@ export function topScores(rec: Record<string, number> | null, names: Names, n = 
   return rows.length ? rows.map(([k, v]) => `${names(k)} ${v.toFixed(digits)}`).join(' · ') : '—';
 }
 
-function EventRow({ e, names }: { e: DebugScreenEvent; names: Names }) {
+function EventRow({ e, names, textNames }: { e: DebugScreenEvent; names: Names; textNames: Names }) {
   const head = (kind: string, kindColor: TagColor, detail: string) => (
     <View style={styles.rowHead}>
       <Text variant="small" style={styles.time}>
@@ -118,7 +119,7 @@ function EventRow({ e, names }: { e: DebugScreenEvent; names: Names }) {
             image {topScores(e.image, names)}
           </Text>
           <Text variant="small" style={styles.mono}>
-            text {topScores(e.text, names)}
+            text {topScores(e.text, textNames)}
           </Text>
           <Text variant="small" style={styles.mono}>
             keywords {topScores(e.keywords && Object.fromEntries(Object.entries(e.keywords).filter(([, v]) => v > 0)), names, TOP_SCORES, 0)}
@@ -137,16 +138,22 @@ export function LiveDebug() {
   const mode = useAppStore((s) => s.settings.classifierMode);
   const webcamSetting = useAppStore((s) => s.settings.webcamEnabled);
 
+  const language = useAppStore((s) => s.settings.screenLanguage);
+
+  // Subject ids → names. The image prompts' 'study:<i>'/'distract:<i>' are SigLIP prompts of their own
+  // (scripts/embed_bench/prompts.py), so only the text row names its distractions.
   const names = useMemo<Names>(() => {
     const byId = new Map(allSubjects(modules).map((m) => [m.id, m.name]));
-    return (id) => {
-      const name = byId.get(id);
-      if (name) return name;
-      const distract = /^distract:(\d+)$/.exec(id);
-      const text = distract ? TEXT_DISTRACTIONS[Number(distract[1])] : undefined;
-      return text ? `distract:${text.split(':')[0]}` : id;
-    };
+    return (id) => byId.get(id) ?? id;
   }, [modules]);
+  const textNames = useMemo<Names>(() => {
+    const distractions = [...TEXT_DISTRACTIONS, ...localDistractions(language)];
+    return (id) => {
+      const distract = /^distract:(\d+)$/.exec(id);
+      const text = distract ? distractions[Number(distract[1])] : undefined;
+      return text ? `distract:${text.split(':')[0]}` : names(id);
+    };
+  }, [names, language]);
 
   const latest = samples.length ? samples[samples.length - 1] : null;
 
@@ -165,7 +172,7 @@ export function LiveDebug() {
       {events.length ? (
         <View style={styles.list}>
           {events.slice(0, SHOWN_EVENTS).map((e) => (
-            <EventRow key={e.id} e={e} names={names} />
+            <EventRow key={e.id} e={e} names={names} textNames={textNames} />
           ))}
         </View>
       ) : (
@@ -189,9 +196,9 @@ export function LiveDebug() {
           </View>
           <ProgressBar value={latest.phoneScore} style={styles.bar} />
           <View style={styles.strip} accessibilityLabel={`Last ${samples.length} webcam samples`}>
-            {samples.map((s) => (
+            {samples.map((s, i) => (
               <View
-                key={s.t}
+                key={i}
                 style={[styles.cell, { backgroundColor: s.phoneVisible ? tag.red.text : s.personPresent ? tag.green.text : colors.border }]}
               />
             ))}
