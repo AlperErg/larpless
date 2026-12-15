@@ -49,7 +49,7 @@ export function HomePage() {
   return (
     <Page
       testID="page-home"
-      header={{ icon: 'target', title: 'LarpLess', subtitle: <Text muted>{homeGreeting(now, streak, visit)}</Text> }}>
+      header={{ icon: 'logo', title: 'LarpLess', subtitle: <Text muted>{homeGreeting(now, streak, visit)}</Text> }}>
       {live ? (
         <Callout testID="home-live" icon="timer" tone="green">
           <View style={styles.liveRow}>
