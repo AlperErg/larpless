@@ -83,6 +83,54 @@ it('keeps the last feed and flags offline when a refresh fails', async () => {
   expect(store.getState().feed.map((p) => p.id)).toEqual(['p1']);
 });
 
+it('a refresh that answers late does not overwrite a newer one, e.g. after accepting a request (#102)', async () => {
+  // Each from() call waits until the test releases it, in the order the calls were made.
+  const pending: { table: string; release: (data: unknown) => void }[] = [];
+  const from = (table: string) => {
+    const builder: Record<string, unknown> = new Proxy(
+      {},
+      {
+        get(_t, prop: string) {
+          if (prop === 'then') {
+            return (resolve: (v: unknown) => void) =>
+              pending.push({ table, release: (data) => resolve({ data, error: null }) });
+          }
+          return () => builder;
+        },
+      },
+    );
+    return builder;
+  };
+  const friendship = (status: string) => ({
+    id: 'f1',
+    status,
+    requester_id: 'u2',
+    addressee_id: 'u1',
+    requester: { id: 'u2', username: 'grace' },
+    addressee: { id: 'u1', username: 'ada' },
+  });
+  const store = createSocialStore(() => ({ from } as never), true);
+  store.setState({ status: 'signedIn', userId: 'u1' });
+
+  const older = store.getState().refresh();
+  const newer = store.getState().refresh();
+  await flush();
+  expect(pending.map((p) => p.table)).toEqual(['posts', 'friendships', 'posts', 'friendships']);
+  const [oldPosts, oldLists, newPosts, newLists] = pending;
+  newPosts.release([post('p2', 'u2', 's2')]);
+  newLists.release([friendship('accepted')]);
+  await newer;
+  oldPosts.release([]);
+  oldLists.release([friendship('pending')]);
+  await older;
+
+  const s = store.getState();
+  expect(s.lists.friends.map((f) => f.other.username)).toEqual(['grace']);
+  expect(s.lists.incoming).toEqual([]);
+  expect(s.feed.map((p) => p.id)).toEqual(['p2']);
+  expect(s.refreshing).toBe(false);
+});
+
 it('reconnects when configuration appears later', () => {
   const f = fakeSupabase();
   let configured = false;
