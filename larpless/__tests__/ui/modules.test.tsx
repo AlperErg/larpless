@@ -133,6 +133,22 @@ describe('Modules page', () => {
     act(() => r.unmount());
   });
 
+  it('long names and keywords wrap, Return saves, and pasted line breaks are flattened (#95)', async () => {
+    const r = render();
+    await press(r, 'module-new');
+    for (const cell of ['module-name', 'module-keywords']) {
+      const input = rows(r)[0].findAll((n) => n.props.testID === cell && typeof n.props.onChangeText === 'function')[0];
+      expect(input.props.multiline).toBe(true);
+      expect(input.props.submitBehavior).toBe('blurAndSubmit');
+    }
+    typeIn(r, 0, 'name', 'Signal\nProcessing');
+    typeIn(r, 0, 'keywords', 'matrix\r\neigen');
+    await act(async () => control(rows(r)[0], 'module-keywords', 'onSubmitEditing')());
+    expect(moduleWrites()).toBe(1);
+    expect(modules()).toEqual([{ id: expect.any(String), name: 'Signal Processing', color: expect.any(String), keywords: ['matrix', 'eigen'] }]);
+    act(() => r.unmount());
+  });
+
   it('leaving a cell saves straight away', async () => {
     const r = render();
     await press(r, 'module-new');
