@@ -1,12 +1,13 @@
 /**
- * Dev tools (only reachable when config.SHOW_DEV_TOOLS): loads fixture snapshots into the stores, so the
- * session, break and summary screens can be checked without a real session.
+ * Dev tools (only reachable when config.SHOW_DEV_TOOLS): live screen-check and webcam results (#113, LiveDebug),
+ * and fixture snapshots, so the session, break and summary screens can be checked without a real session.
  */
 import { StyleSheet, View } from 'react-native';
 import { applyFixture, applyFullFixture } from '../../fixtures/apply';
 import type { FixtureName } from '../../fixtures/apply';
 import { useAppStore } from '../../store/appStore';
 import { Button, Text } from '../components';
+import { LiveDebug } from '../dev/LiveDebug';
 import { Page } from '../layout/Page';
 import { space, themed } from '../theme';
 
@@ -15,7 +16,8 @@ const FIXTURES: FixtureName[] = ['idle', 'running', 'distracted', 'break', 'summ
 export function DevToolsPage() {
   return (
     <Page testID="page-dev" header={{ icon: 'wrench', title: 'Dev tools' }}>
-      <Text variant="h3" style={styles.h}>
+      <LiveDebug />
+      <Text variant="h3" style={[styles.h, styles.section]}>
         Fixtures
       </Text>
       <Text variant="small" style={styles.note}>
@@ -41,6 +43,7 @@ export function DevToolsPage() {
 
 const styles = themed(() => StyleSheet.create({
   h: { marginBottom: space.sm },
+  section: { marginTop: space.xl },
   note: { marginBottom: space.md },
   row: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center' },
   btn: { marginRight: space.sm, marginBottom: space.sm },
