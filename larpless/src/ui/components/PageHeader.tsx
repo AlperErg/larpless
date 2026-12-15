@@ -6,11 +6,13 @@ import { useGutter } from '../lib/hooks';
 import { colors, layout, motion, radius, space, tag } from '../theme';
 import { Icon } from './Icon';
 import type { IconName } from './Icon';
+import { Logo } from './Logo';
 import { ANIMATE, MotionView } from '../platform';
 import { Text } from './Text';
 
 export interface PageHeaderProps {
-  icon: IconName;
+  /** An icon from the set, or 'logo' for the LarpLess mark. */
+  icon: IconName | 'logo';
   title: string;
   /** Cover strip colour: a subject's tag colour, or the sidebar beige when omitted. */
   cover?: TagColor | null;
@@ -52,7 +54,7 @@ export function PageHeader({ icon, title, cover, subtitle, right, testID }: Page
       </View>
       <View style={[styles.column, { paddingHorizontal: gutter }]}>
         <View style={[styles.iconTile, { backgroundColor: colors.raised, borderColor: colors.border }]}>
-          <Icon name={icon} size={20} color={colors.text} />
+          {icon === 'logo' ? <Logo size={26} testID="page-header-logo" /> : <Icon name={icon} size={20} color={colors.text} />}
         </View>
         <View style={styles.titleRow}>
           <Text variant="title" style={styles.title} numberOfLines={2}>
