@@ -27,8 +27,7 @@ final class FLShellNotificationDelegate: NSObject, UNUserNotificationCenterDeleg
         return
       }
       // Clicking a LarpLess alert brings the main window back.
-      NSApp.activate(ignoringOtherApps: true)
-      NSApp.windows.first { !($0 is NSPanel) && $0.canBecomeMain }?.makeKeyAndOrderFront(nil)
+      MainActor.assumeIsolated { FLMainWindow.show() }
     }
     completionHandler()
   }

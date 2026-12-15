@@ -268,10 +268,34 @@ final class FLAppShell: RCTEventEmitter {
 
   @objc func bringToFront() {
     DispatchQueue.main.async {
-      NSApp.unhide(nil)
-      NSApp.activate(ignoringOtherApps: true)
-      NSApp.windows.first { !($0 is NSPanel) && $0.canBecomeMain }?.makeKeyAndOrderFront(nil)
+      MainActor.assumeIsolated { FLMainWindow.show() }
       flShellLog("[FLAppShell] bringToFront")
     }
+  }
+}
+
+/// The LarpLess main window (RCTAppDelegate's `window`), shown again from the panel's Open button and alert clicks.
+@MainActor
+enum FLMainWindow {
+  /// Not found by `canBecomeMain`: that is false while the window is closed or minimized, which is
+  /// exactly when it needs bringing back (closing it keeps the app running, `releasedWhenClosed = NO`).
+  static var window: NSWindow? {
+    if let delegate = NSApp.delegate as? NSObject,
+       delegate.responds(to: NSSelectorFromString("window")),
+       let w = delegate.value(forKey: "window") as? NSWindow {
+      return w
+    }
+    return NSApp.windows.first { !($0 is NSPanel) && $0.styleMask.contains(.titled) }
+  }
+
+  static func show() {
+    NSApp.unhide(nil)
+    NSApp.activate(ignoringOtherApps: true)
+    guard let w = window else {
+      flShellLog("[FLAppShell] main window not found")
+      return
+    }
+    if w.isMiniaturized { w.deminiaturize(nil) }
+    w.makeKeyAndOrderFront(nil)
   }
 }
