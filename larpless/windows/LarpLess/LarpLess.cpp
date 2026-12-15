@@ -24,7 +24,10 @@
 #include "Native/FLWebcam.h"
 #include "Native/FLWindow.h"
 
+#include <winrt/Windows.Graphics.h>
 #include <winrt/Windows.UI.ViewManagement.h>
+
+#include <algorithm>
 
 namespace {
 
@@ -42,6 +45,29 @@ void SyncMainWindowCanvas(HWND hwnd) {
     SetClassLongPtrW(hwnd, GCLP_HBRBACKGROUND, reinterpret_cast<LONG_PTR>(brush));
     InvalidateRect(hwnd, nullptr, TRUE);
   }
+  // Until JS applies the Appearance setting (FLFloatingPanel.setColorScheme), the title bar follows the system,
+  // which is the setting's default.
+  LarpLess::SetMainWindowDark(dark);
+}
+
+// The window's outer size and position for a client area of `client` px, kept inside the work area so the
+// title bar is never above the top of the screen (#72). On a short screen (1366x768, or 1920x1080 at 150%)
+// 720 dip of content plus the title bar is taller than the work area, and centring it put the bar off screen.
+struct Placement {
+  winrt::Windows::Graphics::RectInt32 rect;
+  winrt::Windows::Graphics::SizeInt32 client;
+};
+Placement FitInWorkArea(winrt::Windows::Graphics::RectInt32 const &work, winrt::Windows::Graphics::SizeInt32 const &client,
+                        winrt::Windows::Graphics::SizeInt32 const &outer) {
+  const int32_t frameW{outer.Width - client.Width};
+  const int32_t frameH{outer.Height - client.Height};
+  const int32_t clientW{std::max<int32_t>(1, std::min(client.Width, work.Width - frameW))};
+  const int32_t clientH{std::max<int32_t>(1, std::min(client.Height, work.Height - frameH))};
+  const int32_t width{clientW + frameW};
+  const int32_t height{clientH + frameH};
+  const int32_t x{work.X + std::max<int32_t>(0, (work.Width - width) / 2)};
+  const int32_t y{work.Y + std::max<int32_t>(0, (work.Height - height) / 2)};
+  return {{x, y, width, height}, {clientW, clientH}};
 }
 
 } // namespace
@@ -135,16 +161,19 @@ _Use_decl_annotations_ int CALLBACK WinMain(HINSTANCE instance, HINSTANCE, PSTR 
   }
   const double scale{dpi / 96.0};
   const auto px = [scale](int dip) { return static_cast<int32_t>(dip * scale); };
-  appWindow.ResizeClient({px(1100), px(720)});
-  if (auto presenter{appWindow.Presenter().try_as<winrt::Microsoft::UI::Windowing::OverlappedPresenter>()}) {
-    presenter.PreferredMinimumWidth(px(900));
-    presenter.PreferredMinimumHeight(px(600));
-  }
+  const winrt::Windows::Graphics::SizeInt32 wanted{px(1100), px(720)};
+  appWindow.ResizeClient(wanted);
   const auto workArea{winrt::Microsoft::UI::Windowing::DisplayArea::GetFromWindowId(
                           appWindow.Id(), winrt::Microsoft::UI::Windowing::DisplayAreaFallback::Primary)
                           .WorkArea()};
-  const auto size{appWindow.Size()};
-  appWindow.Move({workArea.X + (workArea.Width - size.Width) / 2, workArea.Y + (workArea.Height - size.Height) / 2});
+  // Shrink to the work area if the screen is too short or narrow, and never place the title bar above it.
+  const auto placement{FitInWorkArea(workArea, wanted, appWindow.Size())};
+  if (auto presenter{appWindow.Presenter().try_as<winrt::Microsoft::UI::Windowing::OverlappedPresenter>()}) {
+    // The minimum can't be more than what fits, or Windows would grow the window back past the screen edge.
+    presenter.PreferredMinimumWidth(std::min(px(900), placement.client.Width));
+    presenter.PreferredMinimumHeight(std::min(px(600), placement.client.Height));
+  }
+  appWindow.MoveAndResize(placement.rect);
   // Closing the window quits the process. JS may already be gone, so quit Ollama here too, including the
   // llama-server runner that holds the model: Windows doesn't end child processes with their parent.
   // Skip the full quit if a launch/restart holds the lock rather than block the close on it.
