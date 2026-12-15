@@ -103,6 +103,21 @@ describe('every page renders in every fixture state', () => {
   });
 });
 
+describe('the LarpLess logo (#112)', () => {
+  it('shows on the home page header and at the top of the sidebar, in place of the target icon', async () => {
+    act(() => useViewport.getState().setSize(1440, 900));
+    const r = await mountApp();
+    act(() => useNavStore.getState().go('home'));
+    const ids = (id: string) => r.root.findAll((n) => n.props.testID === id && typeof n.type !== 'string');
+    expect(ids('page-header-logo').length).toBeGreaterThan(0);
+    expect(ids('sidebar-logo').length).toBeGreaterThan(0);
+    // The sidebar's workspace row no longer draws the nested-circles icon.
+    const sidebar = r.root.findAll((n) => n.props.testID === 'sidebar')[0];
+    expect(sidebar.findAll((n) => n.props.name === 'target')).toHaveLength(0);
+    act(() => r.unmount());
+  });
+});
+
 describe('⌘K palette', () => {
   it('commands depend on status and filter by substring', () => {
     const idle = buildCommands({ status: 'idle', demoFast: false, hasSummary: false, devTools: true }).map((c) => c.id);
