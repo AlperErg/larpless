@@ -66,6 +66,8 @@ interface MacOnlyProps {
   onMouseEnter?: (e: unknown) => void;
   onMouseLeave?: (e: unknown) => void;
   keyDownEvents?: HandledKey[] | WindowsHandledKey[];
+  /** Keys that submit a multiline TextInput (macOS and Windows; same shapes as `keyDownEvents`). */
+  submitKeyEvents?: HandledKey[] | WindowsHandledKey[];
   onKeyDown?: (e: MacKeyEvent) => void;
   focusable?: boolean;
   enableFocusRing?: boolean;
