@@ -10,6 +10,7 @@ import type { SessionController } from '../core/sessionController';
 import { fixtureChunks } from '../fixtures/data';
 import { native } from '../native';
 import { appDb, upsertSessionSummary, useAppStore } from './appStore';
+import { tapClassifier, tapOllama, tapScreenModel, watchWebcam } from './debugStore';
 import { useOllamaStore } from './ollamaStore';
 import { localizeModules } from '../core/screenLanguage';
 import { allSubjects, candidateSubjects, rollUpSubject } from '../core/subjectLibrary';
@@ -48,21 +49,26 @@ let controller: SessionController | null = null;
 /** The session controller behind the store actions (created on first use). */
 export function getSessionController(): SessionController {
   if (!controller) {
-    const ollama = createOllama({
+    // Dev builds: the Dev tools page shows every check, the models' raw answers and the webcam samples.
+    const debug = config.SHOW_DEV_TOOLS;
+    const client = createOllama({
       baseUrl: () => settings().ollamaUrl,
       model: () => settings().model,
       timeoutMs: config.CLASSIFY_TIMEOUT_MS,
       language: () => settings().screenLanguage,
     });
+    const ollama = debug ? tapOllama(client) : client;
+    const screenModelApi = debug ? tapScreenModel(native.screenModel) : native.screenModel;
+    if (debug) watchWebcam(native.webcam);
     // A subject that's off but has a general subject stays a hidden candidate; its time is labelled as the general one.
-    const classifier = relabelVerdicts(
+    const rolledUp = relabelVerdicts(
       createClassifier({
         native,
         ollama,
         now: Date.now,
         config,
         getPower: () => effectiveProfile(settings().powerProfile),
-        screenModel: createScreenModelStep({ api: native.screenModel, now: Date.now, language: () => settings().screenLanguage }),
+        screenModel: createScreenModelStep({ api: screenModelApi, now: Date.now, language: () => settings().screenLanguage }),
         screenModelOnly: () => isClassifierMode(),
       }),
       (id) => {
@@ -70,6 +76,7 @@ export function getSessionController(): SessionController {
         return rollUpSubject(id, allSubjects(modules), s.disabledSubjects);
       },
     );
+    const classifier = debug ? tapClassifier(rolledUp) : rolledUp;
     controller = createSessionController({
       native,
       db: appDb,

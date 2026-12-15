@@ -66,13 +66,18 @@ export function focusPctFromChunks(chunks: Chunk[]): number {
   return counted ? Math.round((subject / counted) * 100) : 0;
 }
 
-/** Re-colour stored breakdown entries with the current module colours/names. */
+/**
+ * Re-colour stored breakdown entries with the current module colours/names, biggest first with
+ * 'Distracted' last, the same order as breakdownFromChunks (stored entries are in module order).
+ */
 export function relookBreakdown(entries: BreakdownEntry[], modules: StudyModule[]): BreakdownEntry[] {
-  return entries.map((e) => {
+  const out = entries.map((e) => {
     if (e.key === 'distracted') return e;
     const m = modules.find((x) => x.id === e.key);
     return m ? { ...e, label: m.name, color: m.color } : e;
   });
+  const last = (e: BreakdownEntry) => (e.key === 'distracted' ? 1 : 0);
+  return out.sort((a, b) => last(a) - last(b) || b.seconds - a.seconds);
 }
 
 export interface ChunkLook {
