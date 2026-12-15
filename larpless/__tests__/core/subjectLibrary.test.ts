@@ -20,14 +20,13 @@ const id = librarySubjectId;
 const names = (mods: { name: string }[]) => mods.map((m) => m.name);
 
 describe('core subjects (#35)', () => {
-  it('are the eight common subjects, all in the library', () => {
+  it('are the seven common subjects, all in the library', () => {
     expect([...CORE_SUBJECT_NAMES]).toEqual([
       'Biology',
       'Chemistry',
       'Physics',
       'Maths',
       'Programming',
-      'History',
       'Literature',
       'Economics',
     ]);

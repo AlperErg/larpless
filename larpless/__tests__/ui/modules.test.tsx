@@ -283,7 +283,7 @@ describe('Choosing which subjects are detected', () => {
     for (const name of CORE_SUBJECT_NAMES) expect(switches(name)).toHaveLength(0);
     expect(switches('Astronomy').length).toBeGreaterThan(0);
 
-    // Everything that can be turned off is off: the eight core subjects still count as on.
+    // Everything that can be turned off is off: the seven core subjects still count as on.
     const everything = LIBRARY_MODULES.map((m) => m.id);
     act(() => useAppStore.setState({ settings: { ...useAppStore.getState().settings, disabledSubjects: everything } }));
     expect(count(r)).toBe(`${CORE_SUBJECT_NAMES.length} of ${LIBRARY_MODULES.length} on`);

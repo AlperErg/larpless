@@ -123,7 +123,7 @@ Many apps and sites are labelled without a screenshot. For example, Instagram, T
 The **Subjects** page (**Modules** in the sidebar) lists everything LarpLess recognises: sciences, maths, computing, engineering, humanities, social sciences and business, health and medicine, and arts and design. You don't have to set anything up. LarpLess labels your time with whichever subject you study.
 
 - **Turning subjects off.** Click a subject to turn it off, so LarpLess never labels your time with it. **Turn all on** brings them all back.
-- **Core subjects.** Biology, Chemistry, Physics, Maths, Programming, History, Literature and Economics are core subjects, drawn with an outline. They're always on.
+- **Core subjects.** Biology, Chemistry, Physics, Maths, Programming, Literature and Economics are core subjects, drawn with an outline. They're always on.
 - **Maths and computing.** If you turn off a maths or computing subject, time spent on it counts as **Maths** or **Programming**, so it doesn't land in an unrelated subject.
 
 ## Add your own courses

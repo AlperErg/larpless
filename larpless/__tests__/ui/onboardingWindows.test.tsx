@@ -206,7 +206,7 @@ describe('onboarding: screen language and subjects', () => {
     expect(byTestID(r, 'onboarding-next').props.title).toBe('Skip: detect every subject');
     await press(r, 'subject-Calculus');
     await press(r, 'subject-Law');
-    expect(textOf(r)).toContain('2 picked, plus 8 core subjects');
+    expect(textOf(r)).toContain('2 picked, plus 7 core subjects');
     expect(r.root.findAll((n) => n.props.testID === 'subject-Biology' && typeof n.props.onPress === 'function')).toHaveLength(0);
     await press(r, 'onboarding-next');
     const off = useAppStore.getState().settings.disabledSubjects;
@@ -234,7 +234,7 @@ describe('onboarding: screen language and subjects', () => {
     await press(r, 'onboarding-next');
     const back = r.root.findAll((n) => n.props.title === 'Back' && typeof n.props.onPress === 'function')[0];
     await act(async () => back.props.onPress());
-    expect(textOf(r)).toContain('1 picked, plus 8 core subjects');
+    expect(textOf(r)).toContain('1 picked, plus 7 core subjects');
     act(() => r.unmount());
   });
 });
