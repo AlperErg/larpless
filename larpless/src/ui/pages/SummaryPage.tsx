@@ -4,6 +4,7 @@
  */
 import { useEffect, useMemo, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
+import type { StyleProp, ViewStyle } from 'react-native';
 import type { Chunk, SessionSummary, StudyModule } from '../../contracts/domain';
 import { useAppStore } from '../../store/appStore';
 import { useNavStore } from '../../store/navStore';
@@ -13,7 +14,9 @@ import type { ToggleItem } from '../components';
 import { SharePanel } from '../components/SharePanel';
 import { Page } from '../layout/Page';
 import { breakdownFromChunks, focusPctFromChunks, lookChunk, relookBreakdown } from '../lib/derive';
-import { formatDuration, formatLongDate, formatTime, formatTimeS } from '../lib/format';
+import { formatDuration, formatLegendDuration, formatLongDate, formatTime, formatTimeS } from '../lib/format';
+import { chunkActivity, groupChunkRuns, TIMELINE_PAGE } from '../lib/timeline';
+import type { ChunkRun } from '../lib/timeline';
 import { colors, fonts, space, themed } from '../theme';
 import { useAllModules } from '../lib/useAllModules';
 
@@ -26,7 +29,7 @@ export function SummaryPage() {
   const liveSession = useSessionStore((s) => s.session);
   const storeChunks = useSessionStore((s) => s.chunks);
   const privacy = useSessionStore((s) => s.privacy);
-  const relabelChunk = useSessionStore((s) => s.relabelChunk);
+  const relabelChunks = useSessionStore((s) => s.relabelChunks);
   const sessions = useAppStore((s) => s.sessions);
   const modules = useAllModules();
   const getChunks = useAppStore((s) => s.getChunks);
@@ -78,9 +81,16 @@ export function SummaryPage() {
   const focusPct = chunks.length ? focusPctFromChunks(chunks) : summary.focusPct;
   const top = breakdown.find((e) => e.key !== 'distracted');
 
-  const relabel = (c: Chunk, patch: Patch) => {
-    setOverrides((o) => ({ ...o, [c.id]: patch }));
-    relabelChunk(c.id, patch).catch((e: unknown) => console.warn('[ui] relabel failed:', e instanceof Error ? e.message : String(e)));
+  const relabel = (cs: Chunk[], patch: Patch) => {
+    setOverrides((o) => {
+      const next = { ...o };
+      for (const c of cs) next[c.id] = patch;
+      return next;
+    });
+    relabelChunks(
+      cs.map((c) => c.id),
+      patch,
+    ).catch((e: unknown) => console.warn('[ui] relabel failed:', e instanceof Error ? e.message : String(e)));
   };
 
   return (
@@ -143,8 +153,16 @@ function Stat({ value, label }: { value: string; label: string }) {
   );
 }
 
-function Timeline({ chunks, modules, onRelabel }: { chunks: Chunk[]; modules: StudyModule[]; onRelabel: (c: Chunk, p: Patch) => void }) {
+type Relabel = (cs: Chunk[], p: Patch) => void;
+
+/**
+ * Consecutive checks that look the same are one row (a run); expanding it relabels the whole run or, below,
+ * single checks. Rows are paged. Long sessions used to mount a pressable row per check, which made the page
+ * lag while scrolling on macOS (each one re-checks the mouse on every scroll frame).
+ */
+function Timeline({ chunks, modules, onRelabel }: { chunks: Chunk[]; modules: StudyModule[]; onRelabel: Relabel }) {
   const [open, setOpen] = useState(true);
+  const runs = useMemo(() => groupChunkRuns(chunks, modules), [chunks, modules]);
   const outer: ToggleItem = {
     key: 'timeline',
     header: <Text weight="semibold">{`Timeline (${chunks.length} checks)`}</Text>,
@@ -153,17 +171,66 @@ function Timeline({ chunks, modules, onRelabel }: { chunks: Chunk[]; modules: St
     <View testID="summary-timeline">
       <ToggleRow item={outer} open={open} onToggle={() => setOpen((o) => !o)} />
       {open ? (
-        <ToggleList
+        <PagedToggleList
+          testID="summary-timeline-more"
           style={styles.timeline}
-          items={chunks.map((c) => ({
-            key: c.id,
-            header: <ChunkHeader c={c} modules={modules} />,
-            body: () => <RelabelChips c={c} modules={modules} onRelabel={onRelabel} />,
-          }))}
+          items={runs.map((run) => runItem(run, modules, onRelabel))}
         />
       ) : null}
     </View>
   );
+}
+
+/** A ToggleList that mounts TIMELINE_PAGE rows at a time, with a "Show more" button under them. */
+function PagedToggleList({ items, testID, style }: { items: ToggleItem[]; testID: string; style?: StyleProp<ViewStyle> }) {
+  const [shown, setShown] = useState(TIMELINE_PAGE);
+  const rest = items.length - shown;
+  return (
+    <View style={style}>
+      <ToggleList items={rest > 0 ? items.slice(0, shown) : items} />
+      {rest > 0 ? (
+        <Button
+          testID={testID}
+          title={`Show ${Math.min(rest, TIMELINE_PAGE)} more`}
+          variant="ghost"
+          onPress={() => setShown((n) => n + TIMELINE_PAGE)}
+          style={styles.more}
+        />
+      ) : null}
+    </View>
+  );
+}
+
+function runItem(run: ChunkRun, modules: StudyModule[], onRelabel: Relabel): ToggleItem {
+  if (run.chunks.length === 1) return checkItem(run.chunks[0], modules, onRelabel);
+  return {
+    key: `run-${run.id}`,
+    header: <RunHeader run={run} modules={modules} />,
+    body: () => (
+      <View>
+        <RelabelChips
+          testID={`relabel-run-${run.id}`}
+          c={run.chunks[0]}
+          label={`Relabel all ${run.chunks.length}:`}
+          modules={modules}
+          onPick={(p) => onRelabel(run.chunks, p)}
+        />
+        <PagedToggleList
+          testID={`run-more-${run.id}`}
+          style={styles.runChecks}
+          items={run.chunks.map((c) => checkItem(c, modules, onRelabel))}
+        />
+      </View>
+    ),
+  };
+}
+
+function checkItem(c: Chunk, modules: StudyModule[], onRelabel: Relabel): ToggleItem {
+  return {
+    key: c.id,
+    header: <ChunkHeader c={c} modules={modules} />,
+    body: () => <RelabelChips testID={`relabel-${c.id}`} c={c} modules={modules} onPick={(p) => onRelabel([c], p)} />,
+  };
 }
 
 const SOURCE_LABEL: Record<Chunk['source'], string> = {
@@ -186,7 +253,7 @@ function ChunkHeader({ c, modules }: { c: Chunk; modules: StudyModule[] }) {
       </Text>
       <Tag label={look.label} color={look.color} style={styles.chunkTag} />
       <Text numberOfLines={1} style={styles.flex}>
-        {c.kind === 'distracted' && c.reason === 'phone' ? 'Phone' : c.activity}
+        {chunkActivity(c)}
       </Text>
       <Text variant="small" numberOfLines={1} style={styles.chunkApp}>
         {[c.appName, SOURCE_LABEL[c.source]].filter(Boolean).join(' · ')}
@@ -195,37 +262,69 @@ function ChunkHeader({ c, modules }: { c: Chunk; modules: StudyModule[] }) {
   );
 }
 
-function RelabelChips({ c, modules, onRelabel }: { c: Chunk; modules: StudyModule[]; onRelabel: (c: Chunk, p: Patch) => void }) {
+function RunHeader({ run, modules }: { run: ChunkRun; modules: StudyModule[] }) {
+  const c = run.chunks[0];
+  const look = lookChunk(c, modules);
   return (
-    <View testID={`relabel-${c.id}`} style={styles.chips}>
+    <View style={styles.chunkRow}>
+      <Text variant="small" style={styles.chunkTime}>
+        {formatTimeS(run.startedAt)}
+      </Text>
+      <Tag label={look.label} color={look.color} style={styles.chunkTag} />
+      <Text numberOfLines={1} style={styles.flex}>
+        {chunkActivity(c)}
+      </Text>
+      <Text variant="small" numberOfLines={1} style={styles.chunkApp}>
+        {[c.appName, `${run.chunks.length} checks · ${formatLegendDuration(run.totalS)}`].filter(Boolean).join(' · ')}
+      </Text>
+    </View>
+  );
+}
+
+function RelabelChips({
+  testID,
+  c,
+  label = 'Relabel:',
+  modules,
+  onPick,
+}: {
+  testID: string;
+  /** The chunk whose label is shown as selected (a run's first chunk). */
+  c: Chunk;
+  label?: string;
+  modules: StudyModule[];
+  onPick: (p: Patch) => void;
+}) {
+  return (
+    <View testID={testID} style={styles.chips}>
       <Text variant="small" style={styles.chipsLabel}>
-        Relabel:
+        {label}
       </Text>
       {modules.map((m) => (
         <Tag
           key={m.id}
-          testID={`relabel-${c.id}-${m.id}`}
+          testID={`${testID}-${m.id}`}
           label={m.name}
           color={m.color}
           selected={c.kind === 'subject' && c.moduleId === m.id}
-          onPress={() => onRelabel(c, { kind: 'subject', moduleId: m.id, reason: null })}
+          onPress={() => onPick({ kind: 'subject', moduleId: m.id, reason: null })}
           style={styles.chip}
         />
       ))}
       <Tag
-        testID={`relabel-${c.id}-distracted`}
+        testID={`${testID}-distracted`}
         label="Distracted"
         color="red"
         selected={c.kind === 'distracted'}
-        onPress={() => onRelabel(c, { kind: 'distracted', moduleId: null, reason: c.reason ?? 'screen' })}
+        onPress={() => onPick({ kind: 'distracted', moduleId: null, reason: c.reason ?? 'screen' })}
         style={styles.chip}
       />
       <Tag
-        testID={`relabel-${c.id}-away`}
+        testID={`${testID}-away`}
         label="Away"
         color="gray"
         selected={c.kind === 'away'}
-        onPress={() => onRelabel(c, { kind: 'away', moduleId: null, reason: null })}
+        onPress={() => onPick({ kind: 'away', moduleId: null, reason: null })}
         style={styles.chip}
       />
     </View>
@@ -243,6 +342,8 @@ const styles = themed(() => StyleSheet.create({
   stat: { marginRight: space.xxxl, marginBottom: space.sm },
   statValue: { fontFamily: fonts.serif, fontSize: 48, lineHeight: 58, color: colors.text },
   timeline: { marginTop: space.xs },
+  runChecks: { marginTop: space.sm },
+  more: { alignSelf: 'flex-start', marginTop: space.xs },
   chunkRow: { flex: 1, flexDirection: 'row', alignItems: 'center' },
   chunkTime: { width: 64 },
   chunkTag: { marginRight: space.sm, alignSelf: 'center' },

@@ -781,28 +781,37 @@ export function createSessionController(deps: SessionControllerDeps): SessionCon
       });
     },
 
-    async relabelChunk(chunkId, patch) {
+    relabelChunk(chunkId, patch) {
+      return controller.relabelChunks([chunkId], patch);
+    },
+
+    async relabelChunks(chunkIds, patch) {
       const st = get();
-      const c = st.chunks.find((x) => x.id === chunkId);
-      if (!c) return;
+      const ids = new Set(chunkIds);
       const kind = patch.kind === 'subject' && !patch.moduleId ? 'unknown' : patch.kind;
-      const updated: Chunk = {
-        ...c,
-        kind,
-        moduleId: kind === 'subject' ? patch.moduleId : null,
-        reason: kind === 'distracted' ? patch.reason ?? 'screen' : null,
-        confidence: 1,
-        source: 'user',
-      };
-      const chunks = st.chunks.map((x) => (x.id === chunkId ? updated : x));
+      const updated: Chunk[] = [];
+      const chunks = st.chunks.map((c) => {
+        if (!ids.has(c.id)) return c;
+        const u: Chunk = {
+          ...c,
+          kind,
+          moduleId: kind === 'subject' ? patch.moduleId : null,
+          reason: kind === 'distracted' ? patch.reason ?? 'screen' : null,
+          confidence: 1,
+          source: 'user',
+        };
+        updated.push(u);
+        return u;
+      });
+      if (!updated.length) return;
       set({ chunks });
       try {
-        await db.updateChunk(updated);
+        await db.updateChunks(updated);
       } catch {
-        log('[session] updateChunk failed');
+        log('[session] updateChunks failed');
       }
       const last = get().lastSummary;
-      if (last && last.id === updated.sessionId) {
+      if (last && updated.some((u) => u.sessionId === last.id)) {
         const summary = computeSummary(
           { id: last.id, startedAt: last.startedAt, endedAt: last.endedAt },
           chunks,

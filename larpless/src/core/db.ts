@@ -43,6 +43,8 @@ export interface Db {
   getChunks(sessionId: string): Promise<Chunk[]>;
   /** Replace a stored chunk (matched by id). Returns false when it isn't stored. */
   updateChunk(c: Chunk): Promise<boolean>;
+  /** Replace several stored chunks (matched by id) with one write per session. Returns how many were stored. */
+  updateChunks(cs: Chunk[]): Promise<number>;
   /** The plan for a local day ('yyyy-MM-dd'); an empty plan when none is saved. */
   loadPlan(date: string): Promise<DayPlan>;
   /** Save a day's plan (cleaned: known fields only). An empty, unhandled plan removes the key. */
@@ -146,6 +148,25 @@ export function createDb(kv: KeyValue): Db {
     const v = await readJson<unknown>(key, []);
     return Array.isArray(v) ? (v as T[]) : [];
   };
+  const updateChunks = (cs: Chunk[]): Promise<number> =>
+    serial(async () => {
+      let stored = 0;
+      for (const sessionId of new Set(cs.map((c) => c.sessionId))) {
+        const key = KEYS.chunks(sessionId);
+        const list = await readArray<Chunk>(key);
+        const byId = new Map(cs.filter((c) => c.sessionId === sessionId).map((c) => [c.id, c]));
+        let changed = 0;
+        const next = list.map((x) => {
+          const c = byId.get(x.id);
+          if (!c) return x;
+          changed += 1;
+          return cleanChunk(c);
+        });
+        if (changed) await writeJson(key, next);
+        stored += changed;
+      }
+      return stored;
+    });
 
   return {
     loadModules: () => readArray<StudyModule>(KEYS.modules),
@@ -180,16 +201,8 @@ export function createDb(kv: KeyValue): Db {
         await writeJson(key, list);
       }),
     getChunks: (sessionId) => readArray<Chunk>(KEYS.chunks(sessionId)),
-    updateChunk: (c) =>
-      serial(async () => {
-        const key = KEYS.chunks(c.sessionId);
-        const list = await readArray<Chunk>(key);
-        const i = list.findIndex((x) => x.id === c.id);
-        if (i < 0) return false;
-        list[i] = cleanChunk(c);
-        await writeJson(key, list);
-        return true;
-      }),
+    updateChunk: async (c) => (await updateChunks([c])) > 0,
+    updateChunks,
 
     async loadPlan(date) {
       return cleanPlan(await readJson<unknown>(KEYS.plan(date), {}), date);

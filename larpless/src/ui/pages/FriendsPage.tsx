@@ -15,6 +15,13 @@ import { AuthGate } from './LoginPage';
 
 type Tab = 'feed' | 'friends';
 
+/**
+ * Posts shown before "Show more", and how many each press adds. Every mounted post's text redraws as the page
+ * scrolls on macOS, and 50 cards (~850 texts) also overflow React Native's 256-entry text cache, so each redraw
+ * rebuilt its string and font: scrolling lagged.
+ */
+export const FEED_PAGE = 10;
+
 export function FriendsPage() {
   const status = useSocialStore((s) => s.status);
   const profile = useSocialStore((s) => s.profile);
@@ -83,6 +90,8 @@ function FeedTab({ onAddFriends }: { onAddFriends: () => void }) {
   const userId = useSocialStore((s) => s.userId);
   const friendCount = useSocialStore((s) => s.lists.friends.length);
   const refresh = useSocialStore((s) => s.refresh);
+  const [shown, setShown] = useState(FEED_PAGE);
+  const rest = feed.length - shown;
 
   return (
     <View testID="friends-feed">
@@ -112,7 +121,20 @@ function FeedTab({ onAddFriends }: { onAddFriends: () => void }) {
           {friendCount ? null : <Button title="Add friends" variant="secondary" onPress={onAddFriends} style={styles.calloutButton} />}
         </Callout>
       ) : (
-        feed.map((p) => <PostCard key={p.id} testID={`post-${p.id}`} post={p} mine={p.userId === userId} style={styles.card} />)
+        <>
+          {(rest > 0 ? feed.slice(0, shown) : feed).map((p) => (
+            <PostCard key={p.id} testID={`post-${p.id}`} post={p} mine={p.userId === userId} style={styles.card} />
+          ))}
+          {rest > 0 ? (
+            <Button
+              testID="feed-more"
+              title={`Show ${Math.min(rest, FEED_PAGE)} more`}
+              variant="secondary"
+              onPress={() => setShown((n) => n + FEED_PAGE)}
+              style={styles.more}
+            />
+          ) : null}
+        </>
       )}
     </View>
   );
@@ -254,6 +276,7 @@ const styles = themed(() => StyleSheet.create({
   tabBody: { marginTop: space.lg },
   block: { marginTop: space.lg },
   card: { marginTop: space.lg },
+  more: { alignSelf: 'flex-start', marginTop: space.lg },
   calloutButton: { marginTop: space.sm },
   addRow: { marginTop: space.sm },
   addInput: { width: 240 },

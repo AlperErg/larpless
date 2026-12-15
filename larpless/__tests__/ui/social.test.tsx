@@ -11,7 +11,8 @@ import { useSocialStore } from '../../src/store/socialStore';
 import type { SocialStore } from '../../src/store/socialStore';
 import { SharePanel } from '../../src/ui/components/SharePanel';
 import { buildCommands } from '../../src/ui/layout/CommandPalette';
-import { FriendsPage } from '../../src/ui/pages/FriendsPage';
+import { PostCard } from '../../src/ui/components/PostCard';
+import { FEED_PAGE, FriendsPage } from '../../src/ui/pages/FriendsPage';
 import { PRIVACY_URL, TERMS_URL } from '../../src/ui/lib/links';
 
 function textOf(r: ReactTestRenderer): string {
@@ -254,6 +255,21 @@ describe('FriendsPage', () => {
     expect(t).toContain('Maths');
     expect(t).toContain('@grace');
     expect(t).toContain('Physics');
+  });
+
+  it('mounts the feed a page at a time, with Show more for the rest', async () => {
+    const feed = Array.from({ length: FEED_PAGE * 2 + 3 }, (_, i) => ({ ...friendPost, id: `p${i}` }));
+    act(() => signedIn({ feed, lists: { ...noLists, friends: [] } }));
+    const r = await render(<FriendsPage />);
+    const posts = () => r.root.findAll((n) => typeof n.props.testID === 'string' && /^post-p\d+$/.test(n.props.testID) && n.type === PostCard);
+    expect(posts()).toHaveLength(FEED_PAGE);
+    expect(textOf(r)).toContain(`Show ${FEED_PAGE} more`);
+    act(() => byTestID(r, 'feed-more').props.onPress());
+    expect(posts()).toHaveLength(FEED_PAGE * 2);
+    expect(textOf(r)).toContain('Show 3 more');
+    act(() => byTestID(r, 'feed-more').props.onPress());
+    expect(posts()).toHaveLength(feed.length);
+    expect(r.root.findAll((n) => n.props.testID === 'feed-more')).toHaveLength(0);
   });
 
   it('shows the empty state and incoming requests with Accept', async () => {

@@ -153,7 +153,7 @@ describe('⌘K palette', () => {
 describe('full flow with fake store actions (stand-in for WS-C)', () => {
   it('onboarding → Home → Start → Session → End → Summary → relabel → Home', async () => {
     const started: StartOptions[] = [];
-    const relabels: Array<[string, Partial<Chunk>]> = [];
+    const relabels: Array<[string[], Partial<Chunk>]> = [];
     act(() => {
       useAppStore.setState({
         settings: { ...DEFAULT_SETTINGS },
@@ -171,8 +171,8 @@ describe('full flow with fake store actions (stand-in for WS-C)', () => {
           useSessionStore.setState(fixtureStates.summary);
           return fixtureStates.summary.lastSummary ?? null;
         },
-        relabelChunk: async (id, patch) => {
-          relabels.push([id, patch]);
+        relabelChunks: async (ids, patch) => {
+          relabels.push([ids, patch]);
         },
       });
     });
@@ -211,11 +211,22 @@ describe('full flow with fake store actions (stand-in for WS-C)', () => {
     expect(textOf(r)).toContain('Session complete');
     expect(textOf(r)).toContain('Distracted 11%');
 
-    // Expand the first Instagram chunk and relabel it as Maths.
+    // Consecutive checks that look the same are one row: the four Instagram checks are a run.
+    expect(textOf(r)).toContain('Safari · 4 checks · 2m');
+    // Expand the run, then its first check, and relabel only that check as Maths.
+    act(() => byTestID(r, 'toggle-run-chk_fixture_12').props.onPress());
     act(() => byTestID(r, 'toggle-chk_fixture_12').props.onPress());
     act(() => byTestID(r, 'relabel-chk_fixture_12-mod_maths').props.onPress());
-    expect(relabels).toEqual([['chk_fixture_12', { kind: 'subject', moduleId: 'mod_maths', reason: null }]]);
+    expect(relabels).toEqual([[['chk_fixture_12'], { kind: 'subject', moduleId: 'mod_maths', reason: null }]]);
     expect(textOf(r)).toContain('Distracted 9%');
+    // The other three are now their own run; relabel them all at once.
+    act(() => byTestID(r, 'toggle-run-chk_fixture_13').props.onPress());
+    act(() => byTestID(r, 'relabel-run-chk_fixture_13-mod_maths').props.onPress());
+    expect(relabels[1]).toEqual([
+      ['chk_fixture_13', 'chk_fixture_14', 'chk_fixture_15'],
+      { kind: 'subject', moduleId: 'mod_maths', reason: null },
+    ]);
+    expect(textOf(r)).toContain('Distracted 2%');
 
     act(() => byTestID(r, 'summary-done').props.onPress());
     expect(useNavStore.getState().route).toBe('home');

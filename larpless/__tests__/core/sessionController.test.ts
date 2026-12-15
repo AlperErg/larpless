@@ -561,6 +561,19 @@ describe('sessionController', () => {
     expect(h.saved).toEqual([before!.id, before!.id]);
   });
 
+  it('relabelChunks relabels a run with one summary save', async () => {
+    const h = setup();
+    await h.ctrl.start({ pomodoro: 'off' });
+    await advance(180_000);
+    const before = await h.ctrl.end();
+    const ids = h.state.chunks.slice(0, 3).map((c) => c.id);
+    await h.ctrl.relabelChunks(ids, { kind: 'away', moduleId: null, reason: null });
+    for (const id of ids) expect(h.state.chunks.find((c) => c.id === id)).toMatchObject({ kind: 'away', source: 'user' });
+    const stored = await h.db.getChunks(before!.id);
+    expect(stored.filter((c) => ids.includes(c.id)).every((c) => c.kind === 'away')).toBe(true);
+    expect(h.saved).toEqual([before!.id, before!.id]);
+  });
+
   it('refreshOllama stores the health status and model', async () => {
     const h = setup();
     await h.ctrl.refreshOllama();

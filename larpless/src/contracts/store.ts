@@ -43,6 +43,8 @@ export interface SessionStoreActions {
   resume(): void;
   end(): Promise<SessionSummary | null>;
   relabelChunk(chunkId: string, patch: Pick<Chunk, 'kind' | 'moduleId' | 'reason'>): Promise<void>;
+  /** Relabel several chunks at once (a timeline run): one chunk write and one summary save. */
+  relabelChunks(chunkIds: string[], patch: Pick<Chunk, 'kind' | 'moduleId' | 'reason'>): Promise<void>;
   setSound(id: SoundId): void;
   setVolume(v: number): void;
   togglePomodoro(): void;
