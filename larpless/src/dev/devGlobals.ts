@@ -12,6 +12,7 @@ import { useSessionStore } from '../store/sessionStore';
 import { useAppStore } from '../store/appStore';
 import { useOllamaStore } from '../store/ollamaStore';
 import { useScreenModelStore } from '../store/screenModelStore';
+import { useDebugStore } from '../store/debugStore';
 import { applyFixture } from '../fixtures/apply';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
@@ -25,6 +26,7 @@ export function installDevGlobals(): void {
     useAppStore,
     useOllamaStore,
     useScreenModelStore,
+    useDebugStore,
     applyFixture,
     storage: AsyncStorage,
     ping: (): Promise<string> => NativeModules.FLPing?.ping() ?? Promise.resolve('FLPing missing'),
