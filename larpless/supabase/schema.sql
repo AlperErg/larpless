@@ -80,6 +80,35 @@ create index if not exists rate_events_user_kind_at_idx on public.rate_events (u
 alter table public.rate_events enable row level security;
 revoke all on public.rate_events from anon, authenticated;
 
+-- Counts one event against p_user. Usually that's the caller (check_rate below); a password reset
+-- counts against the account being reset, since the caller isn't signed in.
+create or replace function public.check_rate_for(p_user uuid, p_kind text, p_per_hour integer, p_per_day integer)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  last_hour integer;
+  last_day integer;
+begin
+  -- One request per user and kind at a time: without it, parallel requests each count only the
+  -- events already committed and all get through.
+  perform pg_advisory_xact_lock(hashtextextended(p_user::text || ':' || p_kind, 0));
+  delete from public.rate_events e where e.user_id = p_user and e.at < now() - interval '1 day';
+  select count(*) filter (where e.at > now() - interval '1 hour'), count(*)
+    into last_hour, last_day
+    from public.rate_events e
+    where e.user_id = p_user and e.kind = p_kind;
+  if last_hour >= p_per_hour or last_day >= p_per_day then
+    raise exception 'rate_limit:%', p_kind using errcode = 'P0001';
+  end if;
+  insert into public.rate_events (user_id, kind) values (p_user, p_kind);
+end;
+$$;
+
+revoke execute on function public.check_rate_for(uuid, text, integer, integer) from public, anon, authenticated;
+
 create or replace function public.check_rate(p_kind text, p_per_hour integer, p_per_day integer)
 returns void
 language plpgsql
@@ -88,28 +117,195 @@ set search_path = ''
 as $$
 declare
   me uuid := auth.uid();
-  last_hour integer;
-  last_day integer;
 begin
   if me is null then
     return;
   end if;
-  -- One request per user and kind at a time: without it, parallel requests each count only the
-  -- events already committed and all get through.
-  perform pg_advisory_xact_lock(hashtextextended(me::text || ':' || p_kind, 0));
-  delete from public.rate_events e where e.user_id = me and e.at < now() - interval '1 day';
-  select count(*) filter (where e.at > now() - interval '1 hour'), count(*)
-    into last_hour, last_day
-    from public.rate_events e
-    where e.user_id = me and e.kind = p_kind;
-  if last_hour >= p_per_hour or last_day >= p_per_day then
-    raise exception 'rate_limit:%', p_kind using errcode = 'P0001';
-  end if;
-  insert into public.rate_events (user_id, kind) values (me, p_kind);
+  perform public.check_rate_for(me, p_kind, p_per_hour, p_per_day);
 end;
 $$;
 
 revoke execute on function public.check_rate(text, integer, integer) from public, anon, authenticated;
+
+-- Account recovery -----------------------------------------------------------
+-- Accounts have no real email, so a forgotten password is reset with a recovery code instead. The app
+-- shows each code once; the table keeps only its SHA-256. A code is 20 random base-32 characters
+-- (100 bits), far beyond guessing, so a fast hash is enough. Using a code sets the new password,
+-- signs every device out and replaces the code, so each one works once.
+--
+-- For someone who has no code (accounts made before codes existed), the administrator can make one
+-- in the SQL editor and pass it on privately:
+--   select public.admin_issue_recovery_code('their_username');
+
+create extension if not exists pgcrypto with schema extensions;
+
+create table if not exists public.recovery_codes (
+  user_id uuid primary key references public.profiles (id) on delete cascade,
+  code_hash bytea not null,
+  created_at timestamptz not null default now()
+);
+
+-- RLS with no policies: nobody reads the hashes through the API, only the functions below.
+alter table public.recovery_codes enable row level security;
+revoke all on public.recovery_codes from anon, authenticated;
+
+-- Upper case, without spaces or dashes, with the letters people confuse with digits read as those digits
+-- (codes use Crockford's base 32, which has no I, L, O or U).
+create or replace function public.normalize_recovery_code(p_code text)
+returns text
+language sql
+immutable
+set search_path = ''
+as $$
+  select regexp_replace(translate(upper(coalesce(p_code, '')), 'OIL', '011'), '[^0-9A-Z]', '', 'g');
+$$;
+
+revoke execute on function public.normalize_recovery_code(text) from public, anon, authenticated;
+
+-- Replaces p_user's code with a new one and returns it, formatted XXXXX-XXXXX-XXXXX-XXXXX.
+-- Never callable through the API: it takes any user id.
+create or replace function public.new_recovery_code(p_user uuid)
+returns text
+language plpgsql
+volatile
+security definer
+set search_path = ''
+as $$
+declare
+  alphabet constant text := '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+  bytes bytea := extensions.gen_random_bytes(20);
+  code text := '';
+begin
+  -- 256 is a multiple of 32, so each byte picks a character without bias.
+  for i in 0..19 loop
+    code := code || substr(alphabet, get_byte(bytes, i) % 32 + 1, 1);
+  end loop;
+  insert into public.recovery_codes (user_id, code_hash)
+    values (p_user, sha256(convert_to(code, 'UTF8')))
+    on conflict (user_id) do update set code_hash = excluded.code_hash, created_at = now();
+  return substr(code, 1, 5) || '-' || substr(code, 6, 5) || '-' || substr(code, 11, 5) || '-' || substr(code, 16, 5);
+end;
+$$;
+
+revoke execute on function public.new_recovery_code(uuid) from public, anon, authenticated;
+
+-- Settings > Account > Recovery code, and the code shown after sign-up: makes the caller a new code.
+create or replace function public.create_recovery_code()
+returns text
+language plpgsql
+volatile
+security definer
+set search_path = ''
+as $$
+begin
+  if auth.uid() is null then
+    raise exception 'not signed in' using errcode = '42501';
+  end if;
+  perform public.check_rate('recovery_code', 10, 20);
+  return public.new_recovery_code(auth.uid());
+end;
+$$;
+
+revoke execute on function public.create_recovery_code() from public, anon;
+grant execute on function public.create_recovery_code() to authenticated;
+
+-- When the caller's current code was made, or null if they have none (the app then offers to make one).
+create or replace function public.recovery_code_created_at()
+returns timestamptz
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select r.created_at from public.recovery_codes r where r.user_id = auth.uid();
+$$;
+
+revoke execute on function public.recovery_code_created_at() from public, anon;
+grant execute on function public.recovery_code_created_at() to authenticated;
+
+-- The app's password rule (src/social/api.ts passwordProblem, the hosted project's Auth policy). A reset
+-- writes the hash itself, so Supabase's own check doesn't run. bcrypt reads at most 72 bytes.
+create or replace function public.password_acceptable(p_password text)
+returns boolean
+language sql
+immutable
+set search_path = ''
+as $$
+  select coalesce(
+    char_length(p_password) >= 8
+      and octet_length(p_password) <= 72
+      and p_password ~ '[a-z]'
+      and p_password ~ '[A-Z]'
+      and p_password ~ '[0-9]'
+      and p_password ~ '[!-/:-@[-`{-~]',
+    false
+  );
+$$;
+
+revoke execute on function public.password_acceptable(text) from public, anon, authenticated;
+
+-- Forgot password: signed-out callers send the username, the code and a new password. Returns the
+-- account's next code, or null when the username or code is wrong (the same answer for both). Wrong
+-- codes return instead of raising, so the attempt stays counted: 10 an hour and 30 a day per account.
+create or replace function public.reset_password_with_code(p_username text, p_code text, p_password text)
+returns text
+language plpgsql
+volatile
+security definer
+set search_path = ''
+as $$
+declare
+  target uuid;
+  stored bytea;
+  code text := public.normalize_recovery_code(p_code);
+begin
+  if not public.password_acceptable(p_password) then
+    raise exception 'weak_password' using errcode = 'P0001';
+  end if;
+  select p.id into target from public.profiles p where p.username = lower(ltrim(trim(p_username), '@'));
+  if target is null then
+    return null;
+  end if;
+  perform public.check_rate_for(target, 'recovery', 10, 30);
+  select r.code_hash into stored from public.recovery_codes r where r.user_id = target for update;
+  if stored is null or char_length(code) <> 20 or stored <> sha256(convert_to(code, 'UTF8')) then
+    return null;
+  end if;
+  -- Supabase Auth stores bcrypt hashes in this column; cost 10 is what it uses itself.
+  update auth.users
+    set encrypted_password = extensions.crypt(p_password, extensions.gen_salt('bf', 10)), updated_at = now()
+    where id = target;
+  -- Every device signs in again. (Access tokens already issued last until they expire, an hour at most.)
+  delete from auth.refresh_tokens where user_id = target::text;
+  delete from auth.sessions where user_id = target;
+  return public.new_recovery_code(target);
+end;
+$$;
+
+revoke execute on function public.reset_password_with_code(text, text, text) from public;
+grant execute on function public.reset_password_with_code(text, text, text) to anon, authenticated;
+
+-- Administrator only (SQL editor): a code for someone who lost their password and never made one.
+-- Make sure the request really comes from the account's owner before passing the code on.
+create or replace function public.admin_issue_recovery_code(p_username text)
+returns text
+language plpgsql
+volatile
+security definer
+set search_path = ''
+as $$
+declare
+  target uuid;
+begin
+  select p.id into target from public.profiles p where p.username = lower(ltrim(trim(p_username), '@'));
+  if target is null then
+    raise exception 'no account with the username %', p_username;
+  end if;
+  return public.new_recovery_code(target);
+end;
+$$;
+
+revoke execute on function public.admin_issue_recovery_code(text) from public, anon, authenticated;
 
 -- Friendships ----------------------------------------------------------------
 
@@ -344,4 +540,4 @@ create policy "delete your own posts" on public.posts
 -- Hardening ------------------------------------------------------------------
 -- Supabase grants every table to anon too. Signed-out callers never need these, so take the grants
 -- away and RLS isn't the only wall if a policy is ever loosened by mistake.
-revoke all on public.profiles, public.friendships, public.posts from anon;
+revoke all on public.profiles, public.friendships, public.posts, public.recovery_codes from anon;

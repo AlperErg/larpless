@@ -137,6 +137,85 @@ describe('accounts', () => {
   });
 });
 
+describe('recovery codes and passwords', () => {
+  const CODE = '7KQ2M-9XWZT-0B4RD-HN3VE';
+  const MISSING = { message: 'Could not find the function public.create_recovery_code', code: 'PGRST202' };
+
+  it('passwordProblem also refuses what bcrypt would cut short (72 bytes)', () => {
+    expect(api.passwordProblem(`Aa1!${'x'.repeat(68)}`)).toBeNull();
+    expect(api.passwordProblem(`Aa1!${'x'.repeat(69)}`)).toMatch(/too long\. The limit is 72 bytes/);
+    expect(api.passwordProblem(`Aa1!${'é'.repeat(35)}`)).toMatch(/too long/); // 4 + 70 bytes
+  });
+
+  it('normalizes codes the way the server does', () => {
+    expect(api.normalizeRecoveryCode(' 7kq2m 9xwzt-ob4rd-hn3ve ')).toBe('7KQ2M9XWZT0B4RDHN3VE');
+    expect(api.normalizeRecoveryCode('IL-il')).toBe('1111');
+  });
+
+  it('createRecoveryCode returns the new code and explains an outdated schema', async () => {
+    const f = fakeSupabase({ 'rpc:create_recovery_code': [{ data: CODE }, { error: MISSING }, { error: { message: 'rate_limit:recovery_code' } }] });
+    await expect(api.createRecoveryCode(f.client)).resolves.toBe(CODE);
+    await expect(api.createRecoveryCode(f.client)).rejects.toThrow(/run the latest supabase\/schema\.sql/);
+    await expect(api.createRecoveryCode(f.client)).rejects.toThrow("You've made a lot of recovery codes. Try again in an hour.");
+  });
+
+  it('recoveryCodeCreatedAt reads the date, or null without a code', async () => {
+    const f = fakeSupabase({ 'rpc:recovery_code_created_at': [{ data: '2026-12-01T10:00:00+00:00' }, { data: null }] });
+    expect(await api.recoveryCodeCreatedAt(f.client)).toBe(Date.parse('2026-12-01T10:00:00Z'));
+    expect(await api.recoveryCodeCreatedAt(f.client)).toBeNull();
+  });
+
+  it('resetPassword checks the input before the round trip', async () => {
+    const f = fakeSupabase();
+    await expect(api.resetPassword(f.client, ' ', CODE, 'Secret-12')).rejects.toThrow('Enter your username.');
+    await expect(api.resetPassword(f.client, 'ada', '7KQ2M-9XWZT', 'Secret-12')).rejects.toThrow(/20 letters and digits/);
+    await expect(api.resetPassword(f.client, 'ada', CODE, 'secret')).rejects.toThrow(/Passwords need/);
+    expect(f.rpc).not.toHaveBeenCalled();
+  });
+
+  it('resetPassword sends the code as typed and returns the next one, without signing in', async () => {
+    const f = fakeSupabase({ 'rpc:reset_password_with_code': [{ data: 'NEXT0-NEXT0-NEXT0-NEXT0' }] });
+    const next = await api.resetPassword(f.client, ' @Ada ', CODE.toLowerCase(), 'Secret-12');
+    expect(next).toBe('NEXT0-NEXT0-NEXT0-NEXT0');
+    expect(f.rpc).toHaveBeenCalledWith('reset_password_with_code', { p_username: 'ada', p_code: CODE.toLowerCase(), p_password: 'Secret-12' });
+    expect(f.auth.signInWithPassword).not.toHaveBeenCalled();
+  });
+
+  it('resetPassword explains a wrong code, the limit, a weak password and an outdated schema', async () => {
+    const f = fakeSupabase({
+      'rpc:reset_password_with_code': [
+        { data: null },
+        { error: { message: 'rate_limit:recovery' } },
+        { error: { message: 'weak_password' } },
+        { error: { ...MISSING, message: 'Could not find the function public.reset_password_with_code' } },
+      ],
+    });
+    await expect(api.resetPassword(f.client, 'ada', CODE, 'Secret-12')).rejects.toThrow('Wrong username or recovery code.');
+    await expect(api.resetPassword(f.client, 'ada', CODE, 'Secret-12')).rejects.toThrow('Too many tries for this account. Try again in an hour.');
+    await expect(api.resetPassword(f.client, 'ada', CODE, 'Secret-12')).rejects.toThrow(/doesn't meet this server's rules/);
+    await expect(api.resetPassword(f.client, 'ada', CODE, 'Secret-12')).rejects.toThrow(/doesn't have recovery codes yet/);
+  });
+
+  it('changePassword updates the password, then signs out the other devices', async () => {
+    const f = fakeSupabase();
+    await api.changePassword(f.client, 'Secret-12');
+    expect(f.auth.updateUser).toHaveBeenCalledWith({ password: 'Secret-12' });
+    expect(f.auth.signOut).toHaveBeenCalledWith({ scope: 'others' });
+  });
+
+  it('changePassword checks the password first and explains what Supabase refuses', async () => {
+    const f = fakeSupabase();
+    await expect(api.changePassword(f.client, 'short')).rejects.toThrow(/Passwords need/);
+    expect(f.auth.updateUser).not.toHaveBeenCalled();
+    f.auth.updateUser
+      .mockResolvedValueOnce({ data: {}, error: { message: 'New password should be different', code: 'same_password' } })
+      .mockResolvedValueOnce({ data: {}, error: { message: 'Reauthentication required', code: 'reauthentication_needed' } });
+    await expect(api.changePassword(f.client, 'Secret-12')).rejects.toThrow("That's already your password.");
+    await expect(api.changePassword(f.client, 'Secret-12')).rejects.toThrow(/recent sign-in first/);
+    expect(f.auth.signOut).not.toHaveBeenCalled();
+  });
+});
+
 describe('friend requests', () => {
   it('rejects unknown users and yourself', async () => {
     const f = fakeSupabase({ 'rpc:find_profile': [{ data: [] }, { data: [{ id: ME, username: 'me' }] }] });

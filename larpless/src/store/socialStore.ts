@@ -21,6 +21,13 @@ export interface SocialState {
   postedSessionIds: string[];
   offline: boolean;
   refreshing: boolean;
+  /** When the account's recovery code was made; null if it has none, undefined until known. */
+  recoveryCodeAt: number | null | undefined;
+  /**
+   * A recovery code just made (after sign-up, a reset or on request), shown until the user says they've
+   * saved it. Memory only: never persisted or logged.
+   */
+  pendingRecoveryCode: string | null;
 }
 
 export interface SocialActions {
@@ -28,6 +35,14 @@ export interface SocialActions {
   signIn(username: string, password: string): Promise<void>;
   signUp(username: string, password: string): Promise<void>;
   signOut(): Promise<void>;
+  /** Forgot password: set a new one with the recovery code, then sign in. The next code becomes pending. */
+  resetPassword(username: string, code: string, password: string): Promise<void>;
+  /** Signed in: set a new password and sign out the other devices. */
+  changePassword(password: string): Promise<void>;
+  /** Make a new recovery code (the old one stops working) and show it. */
+  createRecoveryCode(): Promise<void>;
+  /** The user has saved the pending code. */
+  dismissRecoveryCode(): void;
   /** Delete the account and everything it posted, then sign out. Local history stays. */
   deleteAccount(): Promise<void>;
   /** Drop the current session and listen on the client for the latest keys. */
@@ -54,7 +69,8 @@ const signedOutState = {
   postedSessionIds: [],
   offline: false,
   refreshing: false,
-} satisfies Omit<SocialState, 'status'>;
+  recoveryCodeAt: undefined,
+} satisfies Omit<SocialState, 'status' | 'pendingRecoveryCode'>;
 
 export function isSessionPosted(s: SocialState, sessionId: string): boolean {
   return (
@@ -77,13 +93,20 @@ export function createSocialStore(getClient: () => SupabaseClient, configured: b
 
     const onSignedIn = async (userId: string) => {
       if (get().userId === userId) return;
-      set({ ...signedOutState, status: 'signedIn', userId });
+      // A code made just now (sign-up, reset) belongs to this account, so its date stays.
+      const fresh = get().pendingRecoveryCode !== null;
+      set({ ...signedOutState, status: 'signedIn', userId, ...(fresh ? { recoveryCodeAt: get().recoveryCodeAt } : null) });
       try {
         const profile = await api.getProfile(getClient(), userId);
         if (get().userId === userId) set({ profile });
       } catch (e) {
         console.warn('[social] profile load failed:', e instanceof Error ? e.message : String(e));
       }
+      api
+        .recoveryCodeCreatedAt(getClient())
+        // A code made meanwhile (sign-up, or a press on "Make a recovery code") is newer than this answer.
+        .then((at) => get().userId === userId && get().recoveryCodeAt === undefined && set({ recoveryCodeAt: at }))
+        .catch((e: unknown) => console.warn('[social] recovery code check failed:', e instanceof Error ? e.message : String(e)));
       await get().refresh();
     };
 
@@ -96,7 +119,12 @@ export function createSocialStore(getClient: () => SupabaseClient, configured: b
           if (session?.user) {
             onSignedIn(session.user.id).catch(() => {});
           } else {
-            set({ ...signedOutState, status: 'signedOut' });
+            set((s) => ({
+              ...signedOutState,
+              status: 'signedOut',
+              // A reset that couldn't sign in still shows its new code on the reset screen.
+              pendingRecoveryCode: s.userId ? null : s.pendingRecoveryCode,
+            }));
           }
         }, 0);
       });
@@ -106,6 +134,7 @@ export function createSocialStore(getClient: () => SupabaseClient, configured: b
     return {
       status: isConfigured() ? 'loading' : 'unconfigured',
       ...signedOutState,
+      pendingRecoveryCode: null,
 
       init: listen,
 
@@ -113,18 +142,52 @@ export function createSocialStore(getClient: () => SupabaseClient, configured: b
         unsubscribe?.();
         unsubscribe = null;
         initialized = false;
-        set({ ...signedOutState, status: isConfigured() ? 'loading' : 'unconfigured' });
+        set({ ...signedOutState, status: isConfigured() ? 'loading' : 'unconfigured', pendingRecoveryCode: null });
         listen();
       },
 
       signIn: (username, password) => api.signIn(getClient(), username, password),
-      signUp: (username, password) => api.signUp(getClient(), username, password),
+      signUp: async (username, password) => {
+        const client = getClient();
+        await api.signUp(client, username, password);
+        // The new account's first code. If this fails, Friends offers to make one later.
+        try {
+          const code = await api.createRecoveryCode(client);
+          set({ pendingRecoveryCode: code, recoveryCodeAt: Date.now() });
+        } catch (e) {
+          console.warn('[social] recovery code after sign-up failed:', e instanceof Error ? e.message : String(e));
+        }
+      },
       signOut: () => api.signOut(getClient()),
+
+      resetPassword: async (username, code, password) => {
+        const client = getClient();
+        const next = await api.resetPassword(client, username, code, password);
+        set({ pendingRecoveryCode: next, recoveryCodeAt: Date.now() });
+        try {
+          await api.signIn(client, username, password);
+        } catch (e) {
+          throw new api.SocialError(`Your password is changed, but signing in failed: ${e instanceof Error ? e.message : String(e)}`);
+        }
+      },
+
+      changePassword: async (password) => {
+        requireUser();
+        await api.changePassword(getClient(), password);
+      },
+
+      createRecoveryCode: async () => {
+        const userId = requireUser();
+        const code = await api.createRecoveryCode(getClient());
+        if (get().userId === userId) set({ pendingRecoveryCode: code, recoveryCodeAt: Date.now() });
+      },
+
+      dismissRecoveryCode: () => set({ pendingRecoveryCode: null }),
 
       deleteAccount: async () => {
         requireUser();
         await api.deleteAccount(getClient());
-        set({ ...signedOutState, status: 'signedOut' });
+        set({ ...signedOutState, status: 'signedOut', pendingRecoveryCode: null });
       },
 
       refresh: async () => {

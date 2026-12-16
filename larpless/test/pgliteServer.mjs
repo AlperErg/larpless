@@ -2,8 +2,10 @@
 // PGlite loads Node built-ins with dynamic import(), which Jest's sandbox can't run without
 // --experimental-vm-modules, so it lives out here instead.
 import { PGlite } from '@electric-sql/pglite';
+import { pgcrypto } from '@electric-sql/pglite/contrib/pgcrypto';
 
-const db = await PGlite.create();
+// pgcrypto: Supabase has it in the `extensions` schema, and the recovery code functions use it.
+const db = await PGlite.create({ extensions: { pgcrypto } });
 
 async function run({ op, sql, params, role, sub }) {
   if (op === 'exec') {

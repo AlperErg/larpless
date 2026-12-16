@@ -7,18 +7,21 @@ import { useAppStore } from '../../store/appStore';
 import { useNavStore } from '../../store/navStore';
 import { useSocialStore } from '../../store/socialStore';
 import { Button, Callout, Text } from '../components';
+import { RecoveryCodeCard } from '../components/RecoveryCodeCard';
 import { TextField } from '../components/TextField';
 import { Page } from '../layout/Page';
 import { errorText } from '../lib/social';
-import { openLink, PRIVACY_URL, TERMS_URL } from '../lib/links';
+import { openLink, PRIVACY_URL, SUPPORT_EMAIL, TERMS_URL } from '../lib/links';
 import { colors, motion, space, tag, themed } from '../theme';
 import { DEVICE } from '../platform';
 
-type AuthScreen = 'signIn' | 'signUp';
+type AuthScreen = 'signIn' | 'signUp' | 'reset';
+
+const SCREENS: readonly AuthScreen[] = ['signIn', 'signUp', 'reset'];
 
 export function AuthGate() {
   const status = useSocialStore((s) => s.status);
-  const screen: AuthScreen = useNavStore((s) => (s.params.auth === 'signUp' ? 'signUp' : 'signIn'));
+  const screen: AuthScreen = useNavStore((s) => SCREENS.find((a) => a === s.params.auth) ?? 'signIn');
   const fade = useRef(new Animated.Value(1)).current;
 
   useEffect(() => {
@@ -42,7 +45,13 @@ export function AuthGate() {
 
   return (
     <Animated.View style={[styles.fill, { opacity: fade }]}>
-      {screen === 'signUp' ? <SignupPage onSignIn={() => show('signIn')} /> : <LoginPage onCreateAccount={() => show('signUp')} />}
+      {screen === 'signUp' ? (
+        <SignupPage onSignIn={() => show('signIn')} />
+      ) : screen === 'reset' ? (
+        <ResetPasswordPage onSignIn={() => show('signIn')} />
+      ) : (
+        <LoginPage onCreateAccount={() => show('signUp')} onForgot={() => show('reset')} />
+      )}
     </Animated.View>
   );
 }
@@ -90,7 +99,7 @@ function FriendsUnavailable() {
   );
 }
 
-export function LoginPage({ onCreateAccount }: { onCreateAccount: () => void }) {
+export function LoginPage({ onCreateAccount, onForgot }: { onCreateAccount: () => void; onForgot: () => void }) {
   const status = useSocialStore((s) => s.status);
   const signIn = useSocialStore((s) => s.signIn);
   const [username, setUsername] = useState('');
@@ -125,6 +134,79 @@ export function LoginPage({ onCreateAccount }: { onCreateAccount: () => void }) 
         <View style={styles.switchRow}>
           <Text variant="small">New here?</Text>
           <Button testID="login-create" title="Create an account" variant="ghost" onPress={onCreateAccount} />
+        </View>
+        <View style={styles.switchRow}>
+          <Text variant="small">Forgot your password?</Text>
+          <Button testID="login-forgot" title="Use a recovery code" variant="ghost" onPress={onForgot} />
+        </View>
+      </View>
+    </Page>
+  );
+}
+
+/** Forgot password: accounts have no email, so the recovery code sets a new password. */
+export function ResetPasswordPage({ onSignIn }: { onSignIn: () => void }) {
+  const resetPassword = useSocialStore((s) => s.resetPassword);
+  const pending = useSocialStore((s) => s.pendingRecoveryCode);
+  const settings = useAppStore((s) => s.settings);
+  const ownServer = friendsServer(settings, config.HOSTED_SUPABASE).kind === 'own';
+  const [username, setUsername] = useState('');
+  const [code, setCode] = useState('');
+  const [password, setPassword] = useState('');
+  const [confirm, setConfirm] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const submit = () => {
+    if (busy) return;
+    if (password !== confirm) {
+      setError("Those passwords don't match.");
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    resetPassword(username, code, password)
+      .catch((e: unknown) => setError(errorText(e)))
+      .finally(() => setBusy(false));
+  };
+
+  return (
+    <Page testID="page-reset" header={{ icon: 'key', title: 'Reset password' }}>
+      <Text muted>Accounts have no email address, so your recovery code is how you set a new password.</Text>
+      {/* Only after a reset whose sign-in failed: the next code, before it's gone. */}
+      {pending ? <RecoveryCodeCard style={styles.notice} /> : null}
+      <View style={styles.card}>
+        <Field label="Username" testID="reset-username" value={username} onChangeText={setUsername} placeholder="e.g. ada_l" onSubmit={submit} />
+        <Field
+          label="Recovery code"
+          testID="reset-code"
+          value={code}
+          onChangeText={setCode}
+          placeholder="XXXXX-XXXXX-XXXXX-XXXXX"
+          onSubmit={submit}
+        />
+        <Field label="New password" testID="reset-password" value={password} onChangeText={setPassword} placeholder="8+ characters" secure onSubmit={submit} />
+        <Field label="Confirm password" testID="reset-confirm" value={confirm} onChangeText={setConfirm} placeholder="Type it again" secure onSubmit={submit} />
+        {error ? <ErrorLine testID="reset-error" text={error} /> : null}
+        <Button
+          testID="reset-submit"
+          title={busy ? 'One moment…' : 'Set new password'}
+          variant="primary"
+          disabled={busy}
+          onPress={submit}
+          style={styles.submit}
+        />
+        <Text variant="small" style={styles.hint}>
+          Your devices are signed out, and you get a new recovery code: each one works once.
+        </Text>
+        <Text testID="reset-no-code" variant="small" style={styles.hint}>
+          {ownServer
+            ? "No code? Whoever runs your Friends server can make one in Supabase's SQL editor with admin_issue_recovery_code."
+            : `No code? Email ${SUPPORT_EMAIL} with your username, never in a public issue. A code is only sent once it's clear the account is yours; if that can't be shown, make a new account.`}
+        </Text>
+        <View style={styles.switchRow}>
+          <Text variant="small">Remembered it?</Text>
+          <Button testID="reset-signin" title="Sign in" variant="ghost" onPress={onSignIn} />
         </View>
       </View>
     </Page>

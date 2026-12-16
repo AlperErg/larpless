@@ -16,6 +16,8 @@ export const TERMS_URL = 'https://larpless.app/terms/';
 export const GUIDE_URL = 'https://larpless.app/guide/';
 /** The guide's section on your own courses and choosing keywords. */
 export const GUIDE_KEYWORDS_URL = `${GUIDE_URL}#add-your-own-courses`;
+/** Help by email (PRIVACY.md's contact), for what mustn't go in a public issue, like account recovery. */
+export const SUPPORT_EMAIL = 'support@larpless.app';
 /** A new GitHub issue from .github/ISSUE_TEMPLATE/feedback.yml. */
 export const FEEDBACK_URL = 'https://github.com/AlperErg/larpless/issues/new';
 
