@@ -33,7 +33,7 @@ LarpLess is in early testing. Features may change, break or disappear without no
 - An account is for one person. Don't share it, and don't create accounts for other people.
 - Your username must not impersonate anyone, or be offensive, hateful, sexual or misleading.
 - Keep your password to yourself. You're responsible for what happens under your account, so tell me if you think someone else has used it.
-- Accounts have no real email address, so LarpLess can't send a password reset. If you lose your password, I may not be able to give you the account back.
+- Accounts have no real email address, so LarpLess can't send a password reset. Your recovery code is how you set a new password: keep it safe and private. If you lose both your password and your code, I'll only help once it's clear the account is yours, and I may not be able to give it back.
 
 ## 5. Rules for Friends
 

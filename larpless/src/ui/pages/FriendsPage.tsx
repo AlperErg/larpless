@@ -7,6 +7,7 @@ import { useNavStore } from '../../store/navStore';
 import { useSocialStore } from '../../store/socialStore';
 import { Button, Callout, Segmented, Tag, Text } from '../components';
 import { Avatar, PostCard } from '../components/PostCard';
+import { RecoveryCodeCard } from '../components/RecoveryCodeCard';
 import { TextField } from '../components/TextField';
 import { Page } from '../layout/Page';
 import { errorText } from '../lib/social';
@@ -64,6 +65,7 @@ export function FriendsPage() {
           <Button testID="friends-signout" title="Sign out" variant="secondary" onPress={() => signOut().catch(() => {})} />
         ),
       }}>
+      <RecoveryNotice />
       <Segmented<Tab>
         testID="friends-tab"
         value={tab}
@@ -79,6 +81,48 @@ export function FriendsPage() {
       />
       <View style={styles.tabBody}>{tab === 'feed' ? <FeedTab onAddFriends={() => setTab('friends')} /> : <FriendsTab />}</View>
     </Page>
+  );
+}
+
+/** A code just made, or, for an account without one (made before codes existed), an offer to make one. */
+function RecoveryNotice() {
+  const pending = useSocialStore((s) => s.pendingRecoveryCode);
+  const missing = useSocialStore((s) => s.recoveryCodeAt === null);
+  const createRecoveryCode = useSocialStore((s) => s.createRecoveryCode);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  if (pending) return <RecoveryCodeCard style={styles.notice} />;
+  if (!missing) return null;
+
+  const make = () => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    createRecoveryCode()
+      .catch((e: unknown) => setError(errorText(e)))
+      .finally(() => setBusy(false));
+  };
+
+  return (
+    <Callout testID="recovery-missing" icon="key" tone="yellow" style={styles.notice}>
+      <Text>
+        Make a recovery code. Accounts have no email, so if you forget your password, the code is the only way back in.
+      </Text>
+      {error ? (
+        <Text testID="recovery-missing-error" variant="small" color={tag.red.text} style={styles.noticeError}>
+          {error}
+        </Text>
+      ) : null}
+      <Button
+        testID="recovery-make"
+        title={busy ? 'Making…' : 'Make a recovery code'}
+        variant="secondary"
+        disabled={busy}
+        onPress={make}
+        style={styles.noticeButton}
+      />
+    </Callout>
   );
 }
 
@@ -278,6 +322,9 @@ const styles = themed(() => StyleSheet.create({
   card: { marginTop: space.lg },
   more: { alignSelf: 'flex-start', marginTop: space.lg },
   calloutButton: { marginTop: space.sm },
+  noticeButton: { marginTop: space.sm, alignSelf: 'flex-start' },
+  notice: { marginBottom: space.lg, maxWidth: 560 },
+  noticeError: { marginTop: space.xs },
   addRow: { marginTop: space.sm },
   addInput: { width: 240 },
   message: { marginTop: space.sm },
