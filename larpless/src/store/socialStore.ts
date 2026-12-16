@@ -6,7 +6,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { create } from 'zustand';
 import * as api from '../social/api';
 import type { FeedPost, FriendLists, Profile, PublishInput } from '../social/api';
-import { getSupabase, isSupabaseConfigured } from '../social/supabase';
+import { getSupabase, isSupabaseConfigured, newResetSupabase } from '../social/supabase';
 
 export type AuthStatus = 'unconfigured' | 'loading' | 'signedOut' | 'signedIn';
 
@@ -79,10 +79,17 @@ export function isSessionPosted(s: SocialState, sessionId: string): boolean {
   );
 }
 
-export function createSocialStore(getClient: () => SupabaseClient, configured: boolean | (() => boolean)) {
+/** `newResetClient` makes the throwaway client a password reset signs in with (api.resetPassword). */
+export function createSocialStore(
+  getClient: () => SupabaseClient,
+  configured: boolean | (() => boolean),
+  newResetClient: () => SupabaseClient = getClient,
+) {
   const isConfigured = typeof configured === 'function' ? configured : () => configured;
   let initialized = false;
   let unsubscribe: (() => void) | null = null;
+  /** The username a reset's pending code belongs to, so signing in as someone else drops it. */
+  let pendingResetFor: string | null = null;
 
   return create<SocialStore>()((set, get) => {
     const requireUser = (): string => {
@@ -146,7 +153,14 @@ export function createSocialStore(getClient: () => SupabaseClient, configured: b
         listen();
       },
 
-      signIn: (username, password) => api.signIn(getClient(), username, password),
+      signIn: (username, password) => {
+        // A code left by a reset that couldn't sign in belongs to that account, not this one.
+        if (pendingResetFor !== null && pendingResetFor !== api.normalizeUsername(username)) {
+          pendingResetFor = null;
+          set({ pendingRecoveryCode: null });
+        }
+        return api.signIn(getClient(), username, password);
+      },
       signUp: async (username, password) => {
         const client = getClient();
         await api.signUp(client, username, password);
@@ -161,11 +175,13 @@ export function createSocialStore(getClient: () => SupabaseClient, configured: b
       signOut: () => api.signOut(getClient()),
 
       resetPassword: async (username, code, password) => {
-        const client = getClient();
-        const next = await api.resetPassword(client, username, code, password);
-        set({ pendingRecoveryCode: next, recoveryCodeAt: Date.now() });
+        const next = await api.resetPassword(newResetClient(), username, code, password);
+        if (next !== null) {
+          pendingResetFor = api.normalizeUsername(username);
+          set({ pendingRecoveryCode: next, recoveryCodeAt: Date.now() });
+        }
         try {
-          await api.signIn(client, username, password);
+          await api.signIn(getClient(), username, password);
         } catch (e) {
           throw new api.SocialError(`Your password is changed, but signing in failed: ${e instanceof Error ? e.message : String(e)}`);
         }
@@ -241,4 +257,4 @@ export function createSocialStore(getClient: () => SupabaseClient, configured: b
   });
 }
 
-export const useSocialStore = createSocialStore(getSupabase, isSupabaseConfigured);
+export const useSocialStore = createSocialStore(getSupabase, isSupabaseConfigured, newResetSupabase);

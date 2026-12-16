@@ -105,3 +105,16 @@ export function getSupabase(): SupabaseClient {
   }
   return client;
 }
+
+/**
+ * A client of its own for one password reset (api.resetPassword): it signs in with the reset's one-time
+ * password and sets the new one, in memory only, so the app's own client never sees that session and
+ * doesn't flash signed in when Auth turns the new password down.
+ */
+export function newResetSupabase(): SupabaseClient {
+  const current = pair();
+  if (!current) throw new Error('Supabase is not configured');
+  return createClient(current.url, current.key, {
+    auth: { storageKey: 'larpless-password-reset', persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+  });
+}

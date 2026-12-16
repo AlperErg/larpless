@@ -118,7 +118,7 @@ afterAll(async () => {
 });
 
 beforeEach(async () => {
-  await db.exec('delete from public.posts; delete from public.friendships; delete from public.rate_events; delete from public.recovery_codes;');
+  await db.exec('delete from public.posts; delete from public.friendships; delete from public.rate_events; delete from public.recovery_codes; delete from public.recovery_attempts;');
 });
 
 const usernamesVisibleTo = async (who: Who) =>
@@ -509,14 +509,16 @@ describe('rate limits (#7)', () => {
 
 describe('account recovery', () => {
   const CODE_RE = /^[0-9A-HJKMNP-TV-Z]{5}(-[0-9A-HJKMNP-TV-Z]{5}){3}$/;
-  const NEW_PASSWORD = 'Fresh-start9';
+  const WRONG = 'AAAAA-AAAAA-AAAAA-AAAAA';
 
   const createCode = async (who: User) => (await as<{ code: string }>(who, 'select public.create_recovery_code() as code')).rows[0].code;
 
-  const reset = async (who: Who, username: string, code: string, password = NEW_PASSWORD) =>
-    (
-      await as<{ next: string | null }>(who, 'select public.reset_password_with_code($1, $2, $3) as next', [username, code, password])
-    ).rows[0].next;
+  /** Step one of a reset: the one-time password, or null. */
+  const redeem = async (who: Who, username: string, code: string) =>
+    (await as<{ pw: string | null }>(who, 'select public.redeem_recovery_code($1, $2) as pw', [username, code])).rows[0].pw;
+
+  /** The same code with its last character changed: right first group, wrong code. */
+  const tail = (code: string) => code.slice(0, -1) + (code.endsWith('0') ? '1' : '0');
 
   const passwordIs = async (user: User, password: string) =>
     (
@@ -530,13 +532,16 @@ describe('account recovery', () => {
     await db.query('update auth.users set encrypted_password = null');
   });
 
-  it('makes a code for the caller, shows it once and stores only its hash', async () => {
+  it('makes a code for the caller, shows it once and stores only its hashes', async () => {
     const code = await createCode('alice');
     expect(code).toMatch(CODE_RE);
-    const stored = await db.query<{ user_id: string; hash: string }>("select user_id, encode(code_hash, 'hex') as hash from public.recovery_codes");
+    const stored = await db.query<{ user_id: string; hash: string; prefix: string }>(
+      "select user_id, encode(code_hash, 'hex') as hash, encode(prefix_hash, 'hex') as prefix from public.recovery_codes",
+    );
     expect(stored.rows).toHaveLength(1);
     expect(stored.rows[0].user_id).toBe(ids.alice);
     expect(stored.rows[0].hash).not.toContain(code.replace(/-/g, ''));
+    expect(stored.rows[0].prefix).toMatch(/^[0-9a-f]{64}$/);
     const made = await as<{ at: string | null }>('alice', 'select public.recovery_code_created_at() as at');
     expect(made.rows[0].at).not.toBeNull();
     const none = await as<{ at: string | null }>('bob', 'select public.recovery_code_created_at() as at');
@@ -547,70 +552,106 @@ describe('account recovery', () => {
     const first = await createCode('alice');
     const second = await createCode('alice');
     expect(second).not.toBe(first);
-    expect(await reset('anon', 'alice', first)).toBeNull();
-    expect(await reset('anon', 'alice', second)).toMatch(CODE_RE);
+    expect(await redeem('anon', 'alice', first)).toBeNull();
+    expect(await redeem('anon', 'alice', second)).toEqual(expect.any(String));
   });
 
-  it('signed out, the code sets a new password, signs every device out and hands back the next code', async () => {
+  it('signed out, the code signs every device out and sets a one-time password; the new one is left to Auth', async () => {
     const code = await createCode('alice');
+    await db.query("update auth.users set encrypted_password = extensions.crypt('Old-password1', extensions.gen_salt('bf', 4)) where id = $1", [ids.alice]);
     for (const user of ['alice', 'bob'] as const) {
       const s = await db.query<{ id: string }>('insert into auth.sessions (user_id) values ($1) returning id', [ids[user]]);
       await db.query('insert into auth.refresh_tokens (user_id, session_id) values ($1, $2), ($1, null)', [ids[user], s.rows[0].id]);
     }
 
-    const next = await reset('anon', 'alice', code);
+    const oneTime = await redeem('anon', 'alice', code);
 
-    expect(next).toMatch(CODE_RE);
-    expect(next).not.toBe(code);
-    expect(await passwordIs('alice', NEW_PASSWORD)).toBe(true);
+    expect(oneTime).toMatch(/^[A-Za-z0-9+/]{40}$/);
+    expect(await passwordIs('alice', oneTime!)).toBe(true);
+    expect(await passwordIs('alice', 'Old-password1')).toBe(false);
     const hash = await db.query<{ h: string }>('select encrypted_password as h from auth.users where id = $1', [ids.alice]);
     expect(hash.rows[0].h).toMatch(/^\$2a\$10\$/); // bcrypt, as Supabase Auth checks it
     const left = await db.query<{ user_id: string }>(
       'select user_id::text from auth.sessions union all select user_id from auth.refresh_tokens order by 1',
     );
     expect(left.rows.map((r) => r.user_id)).toEqual([ids.bob, ids.bob, ids.bob]); // bob keeps their session and both tokens
-    // Each code works once; the next one works.
-    expect(await reset('anon', 'alice', code)).toBeNull();
-    expect(await reset('anon', 'alice', next!, 'Another-one2')).toMatch(CODE_RE);
-    expect(await passwordIs('alice', 'Another-one2')).toBe(true);
+    // The code keeps working until the app, signed in, makes the next one.
+    const again = await redeem('anon', 'alice', code);
+    expect(again).not.toBe(oneTime);
+    const next = await createCode('alice');
+    expect(await redeem('anon', 'alice', code)).toBeNull();
+    expect(await redeem('anon', 'alice', next)).toEqual(expect.any(String));
+  });
+
+  it('no longer takes a password itself, so the rules stay with Supabase Auth', async () => {
+    const fns = await db.query<{ name: string }>(
+      "select proname as name from pg_proc where pronamespace = 'public'::regnamespace and proname in ('reset_password_with_code', 'password_acceptable', 'check_rate_for')",
+    );
+    expect(fns.rows).toEqual([]);
   });
 
   it('reads the code and username the way people type them', async () => {
     const code = await createCode('alice');
     const typed = ` ${code.toLowerCase().replace(/-/g, ' ').replace(/0/g, 'o').replace(/1/g, 'l')} `;
-    expect(await reset('anon', ' @Alice ', typed)).toMatch(CODE_RE);
+    expect(await redeem('anon', ' @Alice ', typed)).toEqual(expect.any(String));
   });
 
   it('a wrong code, a wrong username or no code at all gets the same null, and nothing changes', async () => {
     const code = await createCode('alice');
-    expect(await reset('anon', 'alice', 'AAAAA-AAAAA-AAAAA-AAAAA')).toBeNull();
-    expect(await reset('anon', 'alice', code.slice(0, -1))).toBeNull();
-    expect(await reset('anon', 'bob', code)).toBeNull(); // bob has no code
-    expect(await reset('anon', 'nobody_here', code)).toBeNull();
-    expect(await reset('anon', 'alice', '')).toBeNull();
-    expect(await passwordIs('alice', NEW_PASSWORD)).toBe(false);
-    expect(await passwordIs('bob', NEW_PASSWORD)).toBe(false);
+    expect(await redeem('anon', 'alice', WRONG)).toBeNull();
+    expect(await redeem('anon', 'alice', tail(code))).toBeNull();
+    expect(await redeem('anon', 'alice', code.slice(0, -1))).toBeNull();
+    expect(await redeem('anon', 'bob', code)).toBeNull(); // bob has no code
+    expect(await redeem('anon', 'nobody_here', code)).toBeNull();
+    expect(await redeem('anon', 'not a username!', code)).toBeNull();
+    expect(await redeem('anon', 'alice', '')).toBeNull();
+    const pw = await db.query<{ n: number }>('select count(*)::int as n from auth.users where encrypted_password is not null');
+    expect(pw.rows[0].n).toBe(0);
   });
 
-  it('holds new passwords to the app’s rule, since a reset skips Supabase’s own check', async () => {
+  it("strangers' wrong guesses can't use up the owner's tries", async () => {
     const code = await createCode('alice');
-    for (const weak of ['Sh0rt!', 'nouppercase1!', 'NOLOWERCASE1!', 'NoDigits!!', 'NoSymbol123', 'Spaces 123', 'Accénted123', `Aa1!${'x'.repeat(69)}`]) {
-      await expect(reset('anon', 'alice', code, weak)).rejects.toMatchObject({ message: expect.stringContaining('weak_password') });
-    }
-    // Every ASCII symbol counts, as in the app's passwordProblem().
-    for (const symbol of '!"#$%&\'()*+,-./:;<=>?@[\\]^_`{|}~') {
-      const ok = (await db.query<{ ok: boolean }>('select public.password_acceptable($1) as ok', [`Abcdef12${symbol}`])).rows[0].ok;
-      expect([symbol, ok]).toEqual([symbol, true]);
-    }
-    expect(await reset('anon', 'alice', code, `Aa1!${'x'.repeat(68)}`)).toMatch(CODE_RE); // 72 bytes, bcrypt's limit
+    for (let i = 0; i < 20; i++) expect(await redeem('anon', 'alice', WRONG)).toBeNull();
+    // Misses have their own limit…
+    await expect(redeem('anon', 'alice', WRONG)).rejects.toMatchObject({ message: expect.stringContaining('rate_limit:recovery') });
+    // …which the owner, whose first group matches, never meets.
+    expect(await redeem('anon', 'alice', code)).toEqual(expect.any(String));
   });
 
-  it('allows 10 tries an hour per account, wrong ones included, so a code cannot be hammered', async () => {
+  it('allows the owner 10 tries an hour once the first group matches, wrong ones included', async () => {
     const code = await createCode('alice');
-    for (let i = 0; i < 10; i++) expect(await reset('anon', 'alice', 'AAAAA-AAAAA-AAAAA-AAAAA')).toBeNull();
-    await expect(reset('anon', 'alice', code)).rejects.toMatchObject({ message: expect.stringContaining('rate_limit:recovery') });
-    // Only alice's account is limited.
-    expect(await reset('anon', 'bob', 'AAAAA-AAAAA-AAAAA-AAAAA')).toBeNull();
+    for (let i = 0; i < 10; i++) expect(await redeem('anon', 'alice', tail(code))).toBeNull();
+    await expect(redeem('anon', 'alice', code)).rejects.toMatchObject({ message: expect.stringContaining('rate_limit:recovery') });
+    // Only alice's username is limited.
+    expect(await redeem('anon', 'bob', WRONG)).toBeNull();
+  });
+
+  it("answers the same for a username with no account, so resets don't show which ones exist", async () => {
+    await createCode('alice');
+    const answers = async (username: string) => {
+      const out: string[] = [];
+      for (let i = 0; i < 22; i++) {
+        out.push(await redeem('anon', username, WRONG).then(String, (e: Error) => e.message));
+      }
+      return out;
+    };
+    const real = await answers('alice');
+    expect(real.slice(0, 20)).toEqual(Array(20).fill('null'));
+    expect(real.slice(20)).toEqual(['rate_limit:recovery', 'rate_limit:recovery']);
+    expect(await answers('nobody_here')).toEqual(real);
+    // Attempts are kept by username hash, never by account or as typed.
+    const kept = await db.query<{ hash: string }>("select distinct encode(name_hash, 'hex') as hash from public.recovery_attempts");
+    expect(kept.rows).toHaveLength(2);
+    expect(kept.rows.map((r) => r.hash).join()).not.toMatch(/alice|nobody/);
+  });
+
+  it('a code made before the first-group check existed still works, under the strict limit', async () => {
+    const code = await createCode('alice');
+    await db.query('update public.recovery_codes set prefix_hash = null');
+    for (let i = 0; i < 10; i++) expect(await redeem('anon', 'alice', WRONG)).toBeNull();
+    await expect(redeem('anon', 'alice', code)).rejects.toMatchObject({ message: expect.stringContaining('rate_limit:recovery') });
+    await db.query('delete from public.recovery_attempts');
+    expect(await redeem('anon', 'alice', code)).toEqual(expect.any(String));
   });
 
   it('nobody can make a code for someone else through the API, or make one while signed out', async () => {
@@ -620,14 +661,15 @@ describe('account recovery', () => {
       await expect(as(who, 'select public.new_recovery_code($1)', [ids.alice])).rejects.toMatchObject({ code: '42501' });
       await expect(as(who, 'select public.admin_issue_recovery_code($1)', ['alice'])).rejects.toMatchObject({ code: '42501' });
       await expect(as(who, 'select * from public.recovery_codes')).rejects.toMatchObject({ code: '42501' });
+      await expect(as(who, 'select * from public.recovery_attempts')).rejects.toMatchObject({ code: '42501' });
     }
   });
 
   it('the administrator can issue a code in the SQL editor for someone who never made one', async () => {
     const code = (await db.query<{ code: string }>('select public.admin_issue_recovery_code($1) as code', ['@Bob'])).rows[0].code;
     expect(code).toMatch(CODE_RE);
-    expect(await reset('anon', 'bob', code)).toMatch(CODE_RE);
-    expect(await passwordIs('bob', NEW_PASSWORD)).toBe(true);
+    const oneTime = await redeem('anon', 'bob', code);
+    expect(await passwordIs('bob', oneTime!)).toBe(true);
     await expect(db.query('select public.admin_issue_recovery_code($1)', ['nobody_here'])).rejects.toMatchObject({
       message: expect.stringContaining('no account with the username nobody_here'),
     });
@@ -705,13 +747,13 @@ describe('hardening', () => {
           [role],
         )
       ).rows.map((r) => r.name);
-    expect(await callable('anon')).toEqual(['reset_password_with_code']);
+    expect(await callable('anon')).toEqual(['redeem_recovery_code']);
     expect(await callable('authenticated')).toEqual([
       'create_recovery_code',
       'delete_account',
       'find_profile',
       'recovery_code_created_at',
-      'reset_password_with_code',
+      'redeem_recovery_code',
     ]);
   });
 

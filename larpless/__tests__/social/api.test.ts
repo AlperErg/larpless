@@ -42,6 +42,8 @@ describe('accounts', () => {
   it('passwordProblem matches the Supabase policy: 8+, lowercase, uppercase, digit and symbol', () => {
     expect(api.passwordProblem('Secret-12')).toBeNull();
     expect(api.passwordProblem('Ab1!')).toBe('Passwords need at least 8 characters.');
+    // Counted in code points, like the server: two emoji are two characters, not four.
+    expect(api.passwordProblem('Ab1!😀😀')).toBe('Passwords need at least 8 characters.');
     expect(api.passwordProblem('secret-12')).toBe('Passwords need an uppercase letter.');
     expect(api.passwordProblem('SECRET-12')).toBe('Passwords need a lowercase letter.');
     expect(api.passwordProblem('Secret-ab')).toBe('Passwords need a digit.');
@@ -173,27 +175,47 @@ describe('recovery codes and passwords', () => {
     expect(f.rpc).not.toHaveBeenCalled();
   });
 
-  it('resetPassword sends the code as typed and returns the next one, without signing in', async () => {
-    const f = fakeSupabase({ 'rpc:reset_password_with_code': [{ data: 'NEXT0-NEXT0-NEXT0-NEXT0' }] });
+  it('resetPassword redeems the code, lets Auth set the password, makes the next code and signs the throwaway client out', async () => {
+    const f = fakeSupabase({ 'rpc:redeem_recovery_code': [{ data: 'one-time' }], 'rpc:create_recovery_code': [{ data: 'NEXT0-NEXT0-NEXT0-NEXT0' }] });
     const next = await api.resetPassword(f.client, ' @Ada ', CODE.toLowerCase(), 'Secret-12');
     expect(next).toBe('NEXT0-NEXT0-NEXT0-NEXT0');
-    expect(f.rpc).toHaveBeenCalledWith('reset_password_with_code', { p_username: 'ada', p_code: CODE.toLowerCase(), p_password: 'Secret-12' });
-    expect(f.auth.signInWithPassword).not.toHaveBeenCalled();
+    expect(f.rpc).toHaveBeenNthCalledWith(1, 'redeem_recovery_code', { p_username: 'ada', p_code: CODE.toLowerCase() });
+    expect(f.auth.signInWithPassword).toHaveBeenCalledWith({ email: 'ada@larpless.local', password: 'one-time' });
+    expect(f.auth.updateUser).toHaveBeenCalledWith({ password: 'Secret-12' });
+    expect(f.rpc).toHaveBeenNthCalledWith(2, 'create_recovery_code');
+    expect(f.auth.signOut).toHaveBeenCalledWith({ scope: 'local' });
   });
 
-  it('resetPassword explains a wrong code, the limit, a weak password and an outdated schema', async () => {
+  it('resetPassword returns null when only the next code failed: the password is set and the old code still works', async () => {
+    const f = fakeSupabase({ 'rpc:redeem_recovery_code': [{ data: 'one-time' }], 'rpc:create_recovery_code': [{ error: { message: 'boom' } }] });
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    await expect(api.resetPassword(f.client, 'ada', CODE, 'Secret-12')).resolves.toBeNull();
+    warn.mockRestore();
+    expect(f.auth.updateUser).toHaveBeenCalled();
+  });
+
+  it("resetPassword passes on Auth's refusal of the password and says the code still works", async () => {
+    const f = fakeSupabase({ 'rpc:redeem_recovery_code': [{ data: 'one-time' }] });
+    f.auth.updateUser.mockResolvedValueOnce({ data: {}, error: { message: 'Password is known to be weak.', code: 'weak_password' } });
+    await expect(api.resetPassword(f.client, 'ada', CODE, 'Secret-12')).rejects.toThrow(
+      'That password is too weak for this server. Password is known to be weak. Your recovery code still works, so choose another password and try again.',
+    );
+    expect(f.rpc).not.toHaveBeenCalledWith('create_recovery_code');
+    expect(f.auth.signOut).toHaveBeenCalledWith({ scope: 'local' });
+  });
+
+  it('resetPassword explains a wrong code, the limit and an outdated schema', async () => {
     const f = fakeSupabase({
-      'rpc:reset_password_with_code': [
+      'rpc:redeem_recovery_code': [
         { data: null },
         { error: { message: 'rate_limit:recovery' } },
-        { error: { message: 'weak_password' } },
-        { error: { ...MISSING, message: 'Could not find the function public.reset_password_with_code' } },
+        { error: { ...MISSING, message: 'Could not find the function public.redeem_recovery_code' } },
       ],
     });
     await expect(api.resetPassword(f.client, 'ada', CODE, 'Secret-12')).rejects.toThrow('Wrong username or recovery code.');
     await expect(api.resetPassword(f.client, 'ada', CODE, 'Secret-12')).rejects.toThrow('Too many tries for this account. Try again in an hour.');
-    await expect(api.resetPassword(f.client, 'ada', CODE, 'Secret-12')).rejects.toThrow(/doesn't meet this server's rules/);
     await expect(api.resetPassword(f.client, 'ada', CODE, 'Secret-12')).rejects.toThrow(/doesn't have recovery codes yet/);
+    expect(f.auth.signInWithPassword).not.toHaveBeenCalled();
   });
 
   it('changePassword updates the password, then signs out the other devices', async () => {

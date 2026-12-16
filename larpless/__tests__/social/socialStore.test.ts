@@ -196,29 +196,55 @@ describe('recovery codes', () => {
     expect(store.getState().pendingRecoveryCode).toBeNull();
   });
 
-  it('a reset shows the next code and signs in with the new password', async () => {
-    const f = fakeSupabase({ 'rpc:reset_password_with_code': [{ data: CODE }] });
-    const store = createSocialStore(() => f.client, true);
+  /** A store whose resets go through their own client, as in the app. */
+  const withResetClient = (script: Parameters<typeof fakeSupabase>[0]) => {
+    const app = fakeSupabase();
+    const reset = fakeSupabase(script);
+    const store = createSocialStore(() => app.client, true, () => reset.client);
     store.getState().init();
+    return { app, reset, store };
+  };
+  const resetScript = () => ({ 'rpc:redeem_recovery_code': [{ data: 'one-time' }], 'rpc:create_recovery_code': [{ data: CODE }] });
+
+  it('a reset sets the password on its own client, shows the next code and signs the app in with the new password', async () => {
+    const { app, reset, store } = withResetClient(resetScript());
     await store.getState().resetPassword('ada', 'AAAAA-AAAAA-AAAAA-AAAAA', 'Secret-12');
-    expect(f.auth.signInWithPassword).toHaveBeenCalledWith({ email: 'ada@larpless.local', password: 'Secret-12' });
+    expect(reset.auth.updateUser).toHaveBeenCalledWith({ password: 'Secret-12' });
+    expect(app.rpc).not.toHaveBeenCalled();
+    expect(app.auth.signInWithPassword).toHaveBeenCalledWith({ email: 'ada@larpless.local', password: 'Secret-12' });
     expect(store.getState().pendingRecoveryCode).toBe(CODE);
-    f.emitAuth({ user: { id: 'u1' } });
+    app.emitAuth({ user: { id: 'u1' } });
     await flush();
     expect(store.getState().pendingRecoveryCode).toBe(CODE);
   });
 
   it('a reset whose sign-in fails keeps the new code on screen and says the password changed', async () => {
-    const f = fakeSupabase({ 'rpc:reset_password_with_code': [{ data: CODE }] });
-    f.auth.signInWithPassword.mockResolvedValue({ data: {}, error: { message: 'Network request failed' } });
-    const store = createSocialStore(() => f.client, true);
-    store.getState().init();
+    const { app, store } = withResetClient(resetScript());
+    app.auth.signInWithPassword.mockResolvedValue({ data: {}, error: { message: 'Network request failed' } });
     await expect(store.getState().resetPassword('ada', 'AAAAA-AAAAA-AAAAA-AAAAA', 'Secret-12')).rejects.toThrow(
       /Your password is changed, but signing in failed/,
     );
-    f.emitAuth(null);
+    app.emitAuth(null);
     await flush();
     expect(store.getState().pendingRecoveryCode).toBe(CODE);
+  });
+
+  it('a reset that Auth refuses leaves no code and never signs the app in', async () => {
+    const { app, reset, store } = withResetClient(resetScript());
+    reset.auth.updateUser.mockResolvedValueOnce({ data: {}, error: { message: 'Too weak.', code: 'weak_password' } });
+    await expect(store.getState().resetPassword('ada', 'AAAAA-AAAAA-AAAAA-AAAAA', 'Secret-12')).rejects.toThrow(/code still works/);
+    expect(app.auth.signInWithPassword).not.toHaveBeenCalled();
+    expect(store.getState().pendingRecoveryCode).toBeNull();
+  });
+
+  it("signing in as another account drops a failed reset's code; the same account keeps it", async () => {
+    const { app, store } = withResetClient(resetScript());
+    app.auth.signInWithPassword.mockResolvedValue({ data: {}, error: { message: 'Network request failed' } });
+    await expect(store.getState().resetPassword('ada', 'AAAAA-AAAAA-AAAAA-AAAAA', 'Secret-12')).rejects.toThrow();
+    await store.getState().signIn('@Ada', 'Secret-12').catch(() => {});
+    expect(store.getState().pendingRecoveryCode).toBe(CODE);
+    await store.getState().signIn('grace', 'Secret-12').catch(() => {});
+    expect(store.getState().pendingRecoveryCode).toBeNull();
   });
 
   it('signing out forgets a code that was still on screen', async () => {
