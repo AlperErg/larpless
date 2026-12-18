@@ -1,6 +1,6 @@
 # LarpLess Privacy Policy
 
-**Last updated: 16 December 2026**
+**Last updated: 18 December 2026**
 
 LarpLess is a study tracker for Mac and Windows. It looks at your screen and webcam to tell when you're studying, and it's built so that what it sees stays on your computer. This policy explains what LarpLess handles, where it goes, and what you can do about it. LarpLess is open source, so you can check every claim here in the code.
 
@@ -122,14 +122,14 @@ You must be **16 or older** to create a Friends account. If I learn that someone
 
 ## 3. The website and update checks
 
-The LarpLess website is hosted by Netlify, which processes your IP address and request details to deliver the page and protect it from abuse. The same goes for the update list the Mac app downloads from the website (see [Updates](#updates)). The website's fonts are served from its own domain, so no font service sees your visit. The website sets no cookies and has no forms. It counts visits with Umami, a cookieless analytics service: when you load a page or click certain links, the page URL, referrer, browser, operating system, screen size, language and approximate country are sent to Umami through the website's own domain. Umami doesn't store your IP address or follow you across sites, and the website can't identify you from it. Update checks don't load the page, so they don't reach Umami. Netlify's and Umami's privacy policies apply.
+The LarpLess website is hosted by Cloudflare, which processes your IP address and request details to deliver the page and protect it from abuse. The same goes for the update list the Mac app downloads from the website (see [Updates](#updates)). The website's fonts are served from its own domain, so no font service sees your visit. The website sets no cookies and has no forms. It counts visits with Umami, a cookieless analytics service: when you load a page or click certain links, the page URL, referrer, browser, operating system, screen size, language and approximate country are sent to Umami through the website's own domain. Umami doesn't store your IP address or follow you across sites, and the website can't identify you from it. Update checks don't load the page, so they don't reach Umami. Cloudflare's and Umami's privacy policies apply.
 
 | Purpose | Data | Legal basis |
 | --- | --- | --- |
 | Serving the website and the update list, and protecting them from abuse | IP address, request details (page or file, time, User-Agent) | My legitimate interest in a working, secure website and in getting fixes, including security fixes, to people who use LarpLess (KVKK Art. 5(2)(f); GDPR Art. 6(1)(f)) |
 | Counting visits to the website | The Umami data above | My legitimate interest in knowing how the website is used (KVKK Art. 5(2)(f); GDPR Art. 6(1)(f)) |
 
-Netlify handles these requests for me as a data processor under its Data Processing Agreement, which includes the European Commission's Standard Contractual Clauses. Netlify is based in the United States, so the data is transferred outside Turkey and the EU. I don't have access to Netlify's request logs, and I don't combine them with anything else; Netlify keeps them as described in its privacy statement. GitHub, which serves the app downloads, is a separate company responsible for its own handling of the request, under its own privacy statement; it is also based in the United States. You can object to the update checks at any time by turning automatic checks off (see [Updates](#updates)).
+Cloudflare handles these requests for me as a data processor under its Data Processing Addendum, which includes the European Commission's Standard Contractual Clauses. Cloudflare is based in the United States, so the data is transferred outside Turkey and the EU. I don't have access to Cloudflare's request logs, and I don't combine them with anything else; Cloudflare keeps them as described in its privacy policy. GitHub, which serves the app downloads, is a separate company responsible for its own handling of the request, under its own privacy statement; it is also based in the United States. You can object to the update checks at any time by turning automatic checks off (see [Updates](#updates)).
 
 ## 4. Your rights
 
