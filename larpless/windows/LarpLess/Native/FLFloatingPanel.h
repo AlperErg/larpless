@@ -1303,7 +1303,12 @@ struct FLFloatingPanel {
   REACT_METHOD(SetColorScheme, L"setColorScheme")
   void SetColorScheme(std::string &&scheme) noexcept {
     const bool dark{scheme == "dark"};
-    m_context.UIDispatcher().Post([dark] { Panel::Window::Instance().SetColorScheme(dark); });
+    m_context.UIDispatcher().Post([dark] {
+      Panel::Window::Instance().SetColorScheme(dark);
+      // The JS side resolves the app's Appearance setting once for every window, so the main window's title
+      // bar follows it from here too (#72).
+      SetMainWindowDark(dark);
+    });
   }
 
   // Dev diagnostics (HarnessB-style).
