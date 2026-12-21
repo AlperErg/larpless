@@ -2,11 +2,11 @@ name: Windows build
 
 # Compiles the C++ side and packs the Release MSIX through scripts/release-windows.ps1 (x64 only,
 # unsigned), so the release script is exercised too. Jest can't cover this, and Windows runners cost
-# 2x Linux minutes, so like the macOS build it only runs on pull requests into main and the dev
-# branches.
+# 2x Linux minutes, so like the macOS build it only runs on pull requests into main and
+# dev/universal.
 on:
   pull_request:
-    branches: [main, dev/universal, dev/macos, dev/windows]
+    branches: [main, dev/universal]
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}

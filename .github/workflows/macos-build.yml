@@ -1,10 +1,10 @@
 name: macOS build
 
 # Compiles the Swift side and links it against the JS app. Jest can't cover this, and macOS
-# runners cost 10× Linux minutes, so it only runs on pull requests into main and the dev branches.
+# runners cost 10× Linux minutes, so it only runs on pull requests into main and dev/universal.
 on:
   pull_request:
-    branches: [main, dev/universal, dev/macos, dev/windows]
+    branches: [main, dev/universal]
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
