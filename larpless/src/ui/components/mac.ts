@@ -71,6 +71,8 @@ interface MacOnlyProps {
   enableFocusRing?: boolean;
   acceptsFirstMouse?: boolean;
   tooltip?: string;
+  /** Windows: keys that submit a multiline field (Enter without a newline). Pass through `handledKeys`. */
+  submitKeyEvents?: HandledKey[] | WindowsHandledKey[];
 }
 
 export type MacViewProps = ViewProps & MacOnlyProps;
