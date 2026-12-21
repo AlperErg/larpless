@@ -50,7 +50,8 @@ function rows(r: ReactTestRenderer): ReactTestInstance[] {
 }
 
 function control(row: ReactTestInstance, id: string, prop: string): (...a: unknown[]) => void {
-  const hit = row.findAll((n) => n.props.testID === id && typeof n.props[prop] === 'function')[0];
+  const hits = row.findAll((n) => n.props.testID === id && typeof n.props[prop] === 'function');
+  const hit = hits[hits.length - 1];
   if (!hit) throw new Error(`no ${id} with ${prop}`);
   return hit.props[prop];
 }
@@ -130,6 +131,23 @@ describe('Modules page', () => {
     expect(['gray', 'red']).not.toContain(modules()[0].color); // those mean away / distracted
     expect(await stored()).toEqual(modules());
     expect(saveState(r)).toBe('Saved');
+    act(() => r.unmount());
+  });
+
+  it('long names and keywords wrap, Return saves, and pasted line breaks are flattened (#95)', async () => {
+    const r = render();
+    await press(r, 'module-new');
+    for (const cell of ['module-name', 'module-keywords']) {
+      const inputs = rows(r)[0].findAll((n) => n.props.testID === cell && typeof n.props.onChangeText === 'function');
+      const input = inputs[inputs.length - 1];
+      expect(input.props.multiline).toBe(true);
+      expect(input.props.submitBehavior).toBe('blurAndSubmit');
+    }
+    typeIn(r, 0, 'name', 'Signal\nProcessing');
+    typeIn(r, 0, 'keywords', 'matrix\r\neigen');
+    await act(async () => control(rows(r)[0], 'module-keywords', 'onSubmitEditing')());
+    expect(moduleWrites()).toBe(1);
+    expect(modules()).toEqual([{ id: expect.any(String), name: 'Signal Processing', color: expect.any(String), keywords: ['matrix', 'eigen'] }]);
     act(() => r.unmount());
   });
 

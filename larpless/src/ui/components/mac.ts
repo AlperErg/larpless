@@ -66,13 +66,13 @@ interface MacOnlyProps {
   onMouseEnter?: (e: unknown) => void;
   onMouseLeave?: (e: unknown) => void;
   keyDownEvents?: HandledKey[] | WindowsHandledKey[];
+  /** Keys that submit a multiline TextInput (macOS and Windows; same shapes as `keyDownEvents`). */
+  submitKeyEvents?: HandledKey[] | WindowsHandledKey[];
   onKeyDown?: (e: MacKeyEvent) => void;
   focusable?: boolean;
   enableFocusRing?: boolean;
   acceptsFirstMouse?: boolean;
   tooltip?: string;
-  /** Windows: keys that submit a multiline field (Enter without a newline). Pass through `handledKeys`. */
-  submitKeyEvents?: HandledKey[] | WindowsHandledKey[];
 }
 
 export type MacViewProps = ViewProps & MacOnlyProps;

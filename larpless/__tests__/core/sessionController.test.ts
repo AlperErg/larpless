@@ -264,6 +264,32 @@ describe('sessionController', () => {
     expect(s!.totalS).toBe(60);
   });
 
+  it('the pomodoro stands still while the computer sleeps, in focus and in a break (#111)', async () => {
+    const h = setup();
+    await h.ctrl.start({ pomodoro: 'demo' }); // 2 min focus, 1 min break
+    await advance(30_000);
+    jest.setSystemTime(Date.now() + 3_600_000);
+    await advance(1_000);
+    expect(h.state.status).toBe('paused');
+    expect(h.state.pomodoro).toMatchObject({ phase: 'focus', pausedRemainingMs: 90_000 });
+    h.ctrl.resume();
+
+    await advance(90_000);
+    expect(h.state.status).toBe('break');
+    await advance(20_000); // 40 s of the break left
+    jest.setSystemTime(Date.now() + 3_600_000);
+    await advance(1_000);
+    expect(h.state.status).toBe('break');
+    expect(h.state.pomodoro!.phase).toBe('break');
+    expect(h.state.pomodoro!.phaseEndsAtMs - Date.now()).toBe(40_000);
+    await advance(39_000);
+    expect(h.state.status).toBe('break');
+    await advance(1_000);
+    expect(h.state.status).toBe('running');
+    expect(h.state.pomodoro).toMatchObject({ phase: 'focus', round: 2 });
+    await h.ctrl.end();
+  });
+
   it('pauses the moment the system says it will sleep', async () => {
     let onSleep: ((e: { at: number }) => void) | null = null;
     const unsub = jest.fn();

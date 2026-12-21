@@ -1,4 +1,6 @@
+import { createClient } from '@supabase/supabase-js';
 import {
+  NO_CACHE_HEADERS,
   getSupabase,
   isSupabaseConfigured,
   keychainAuthStorage,
@@ -93,6 +95,16 @@ describe('setSupabaseCredentials', () => {
   it('treats REST-suffixed URL as the project root', () => {
     expect(setSupabaseCredentials('https://abc.supabase.co/rest/v1/', 'anon')).toBe(true);
     expect(setSupabaseCredentials('https://abc.supabase.co/rest/v1/', 'anon')).toBe(false);
+  });
+
+  it('asks the native HTTP stack not to answer from its cache (#97, #102)', () => {
+    setSupabaseCredentials('https://cache.supabase.co', 'sb_publishable_cache');
+    getSupabase();
+    const calls = (createClient as jest.Mock).mock.calls;
+    const options = calls[calls.length - 1][2];
+    expect(options.global.headers).toEqual(NO_CACHE_HEADERS);
+    expect(NO_CACHE_HEADERS['Cache-Control']).toBe('no-cache');
+    setSupabaseCredentials('', '');
   });
 
   it('stops the dropped client’s token refresh, so turning Friends off sends nothing more', () => {

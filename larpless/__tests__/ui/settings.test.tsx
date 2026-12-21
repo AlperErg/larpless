@@ -521,6 +521,18 @@ describe('Settings: screen language', () => {
     act(() => r.unmount());
   });
 
+  it('hides the Ollama model, URL and status while the on-device classifier is chosen (#48)', () => {
+    const r = render();
+    const ollamaRows = () => ['settings-model', 'settings-url', 'settings-ollama'].filter((id) => byID(r, id) !== undefined);
+    expect(ollamaRows()).toEqual(['settings-model', 'settings-url', 'settings-ollama']);
+    act(() => useAppStore.setState({ settings: { ...settings(), classifierMode: 'classifier' } }));
+    expect(ollamaRows()).toEqual([]);
+    expect(textOf(r)).not.toContain('Ollama URL');
+    act(() => useAppStore.setState({ settings: { ...settings(), classifierMode: 'vlm' } }));
+    expect(ollamaRows()).toEqual(['settings-model', 'settings-url', 'settings-ollama']);
+    act(() => r.unmount());
+  });
+
   it('warns when the on-device classifier would read Spanish without the OCR language pack', () => {
     const { useScreenModelStore } = require('../../src/store/screenModelStore');
     const status = { supported: true, installed: true, missing: [], loaded: false, ocrLanguages: ['en-US'] };

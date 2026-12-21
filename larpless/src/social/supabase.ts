@@ -93,6 +93,13 @@ export function setSupabaseCredentials(url: string, key: string): boolean {
   return true;
 }
 
+/**
+ * The feed and friend lists are plain GETs to the same URLs every time. The native HTTP stacks
+ * (NSURLSession on macOS, the WinRT HttpClient on Windows) may answer a repeated GET from their
+ * cache, so an accepted request or a new post wouldn't show until a restart (#97, #102).
+ */
+export const NO_CACHE_HEADERS = { 'Cache-Control': 'no-cache', Pragma: 'no-cache' };
+
 export function getSupabase(): SupabaseClient {
   const current = pair();
   if (!current) throw new Error('Supabase is not configured');
@@ -100,6 +107,7 @@ export function getSupabase(): SupabaseClient {
   if (!client || clientId !== id) {
     client = createClient(current.url, current.key, {
       auth: { storage: keychainAuthStorage(native.keychain, AsyncStorage), persistSession: true, autoRefreshToken: true, detectSessionInUrl: false },
+      global: { headers: NO_CACHE_HEADERS },
     });
     clientId = id;
   }

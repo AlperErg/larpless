@@ -21,6 +21,7 @@ import {
 import { fixtureSessions, fixtureSummary } from '../../src/fixtures/data';
 import { formatClock, formatDuration, formatLegendDuration, timeAgo } from '../../src/ui/lib/format';
 import { builtInNames, courseNameProblem, draftsFromModules, modulesFromDrafts } from '../../src/ui/lib/modules';
+import { relookBreakdown } from '../../src/ui/lib/derive';
 import { fixtureModules } from '../../src/fixtures/data';
 
 function render(el: React.ReactElement): ReactTestRenderer {
@@ -162,6 +163,18 @@ describe('UI primitives', () => {
     expect(textOf(late)).toContain('4:59:48');
     act(() => late.unmount());
     act(() => r.unmount());
+  });
+
+  it('stored breakdowns show biggest first, Distracted last (#44)', () => {
+    const [a, b] = fixtureModules;
+    const stored = [
+      { key: a.id, label: a.name, color: a.color, seconds: 60, pct: 10 },
+      { key: 'distracted', label: 'Distracted', color: 'red' as const, seconds: 400, pct: 40 },
+      { key: b.id, label: b.name, color: b.color, seconds: 300, pct: 50 },
+    ];
+    expect(relookBreakdown(stored, fixtureModules).map((e) => e.key)).toEqual([b.id, a.id, 'distracted']);
+    // The input is left as it was.
+    expect(stored.map((e) => e.key)).toEqual([a.id, 'distracted', b.id]);
   });
 
   it('ToggleList expands a row on press', () => {

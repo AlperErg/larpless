@@ -11,6 +11,7 @@ import type { Route } from '../../store/navStore';
 import { useOllamaStore } from '../../store/ollamaStore';
 import { useScreenModelStore } from '../../store/screenModelStore';
 import { isClassifierMode, useSessionStore } from '../../store/sessionStore';
+import { Logo } from '../components/Logo';
 import { Icon } from '../components/Icon';
 import type { IconName } from '../components/Icon';
 import { Segmented } from '../components/Segmented';
@@ -107,7 +108,7 @@ export function Sidebar() {
     <View testID="sidebar" style={styles.sidebar}>
       <View style={styles.workspace}>
         <View style={styles.wsIcon}>
-          <Icon name="target" size={14} color={tag.red.text} />
+          <Logo size={22} testID="sidebar-logo" />
         </View>
         <RNText style={styles.wsName}>LarpLess</RNText>
       </View>
@@ -214,8 +215,6 @@ const styles = themed(() => StyleSheet.create({
   wsIcon: {
     width: 22,
     height: 22,
-    borderRadius: radius,
-    backgroundColor: tag.red.bg,
     alignItems: 'center',
     justifyContent: 'center',
     marginRight: space.sm,

@@ -88,6 +88,8 @@ export function createSocialStore(
   const isConfigured = typeof configured === 'function' ? configured : () => configured;
   let initialized = false;
   let unsubscribe: (() => void) | null = null;
+  /** Only the newest refresh may write: an older one that answers late would put back stale lists. */
+  let refreshSeq = 0;
   /** The username a reset's pending code belongs to, so signing in as someone else drops it. */
   let pendingResetFor: string | null = null;
 
@@ -209,10 +211,11 @@ export function createSocialStore(
       refresh: async () => {
         const userId = get().userId;
         if (!userId) return;
+        const seq = ++refreshSeq;
         set({ refreshing: true });
         const client = getClient();
         const [feed, lists] = await Promise.allSettled([api.fetchFeed(client), api.listFriendships(client, userId)]);
-        if (get().userId !== userId) return;
+        if (get().userId !== userId || seq !== refreshSeq) return;
         set({
           refreshing: false,
           offline: feed.status === 'rejected' || lists.status === 'rejected',

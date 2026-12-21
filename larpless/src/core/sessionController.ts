@@ -588,6 +588,13 @@ export function createSessionController(deps: SessionControllerDeps): SessionCon
       pauseAt(since, true);
       return;
     }
+    // A break has no session time to pause, but its countdown mustn't run on while the computer sleeps (#111):
+    // it goes on from where it stood at the last tick.
+    const asleepPomo = get().pomodoro;
+    if (!demo && get().status === 'break' && asleepPomo?.enabled && t - since > SLEEP_GAP_MS) {
+      log(`[session] no tick for ${Math.round((t - since) / 1000)} s (asleep): break countdown held`);
+      set({ pomodoro: thaw(freeze(asleepPomo, since), t) });
+    }
     // Close due chunk windows first, so a focus phase ending on a boundary keeps its last chunk.
     if (!demo && get().status === 'running') {
       const chunkMs = chunkSeconds() * 1000;

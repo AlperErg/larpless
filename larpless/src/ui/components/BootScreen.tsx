@@ -21,9 +21,11 @@ export const BOOT_EXIT_MS = 280;
 /** On-screen size of the mascot, px. */
 const MARK = 128;
 /** The icon's own viewBox (its 1024 canvas trimmed to the artwork). */
-const VIEWBOX = '55 95 914 914';
+export const LOGO_VIEWBOX = '55 95 914 914';
+const VIEWBOX = LOGO_VIEWBOX;
 /** The slab under the body is the same outline, moved down this far. */
-const BASE_DY = 42;
+export const LOGO_BASE_DY = 42;
+const BASE_DY = LOGO_BASE_DY;
 
 // Eye geometry in icon units. The icon draws the glance: eyes at x 606 and 770.
 const EYE_W = 96;
@@ -143,7 +145,8 @@ export function mascotPath(eyeX: number, lid: number, dy = 0): string {
   return `${outline} ${eyes}`;
 }
 
-const SHINE = 'M250,300 A150,150 0 0 1 380,232';
+export const LOGO_SHINE = 'M250,300 A150,150 0 0 1 380,232';
+const SHINE = LOGO_SHINE;
 
 /** Re-renders only when the face changes; the inputs are rounded so still frames are skipped. */
 const Mascot = memo(function Mascot({ eyeX, lid }: { eyeX: number; lid: number }) {

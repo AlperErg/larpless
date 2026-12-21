@@ -11,9 +11,11 @@ import { handledKeys, MacPressable, MacTextInput, MacView } from './mac';
 import type { MacKeyEvent } from './mac';
 import { Tag } from './Tag';
 
-/** Comma-separated keywords stay one value; Return must not insert a line break. */
-function withoutBreaks(text: string): string {
-  return text.replace(/[\r\n]+/g, ' ');
+/** Flattens pasted line breaks so names and comma-separated keywords stay single-line values. */
+function withoutBreaks(text: string, joiner: ' ' | ', ' = ' '): string {
+  return joiner === ', '
+    ? text.replace(/,?\s*[\r\n]+\s*/g, ', ')
+    : text.replace(/\s*[\r\n]+\s*/g, ' ');
 }
 
 const COMMIT_KEYS = handledKeys([{ key: 'Enter' }]);
@@ -94,7 +96,7 @@ function Row({
       onMouseEnter={() => setHover(true)}
       onMouseLeave={() => setHover(false)}
       style={[styles.row, hover ? styles.rowHover : null]}>
-      <View style={[styles.cell, styles.cellDivider, styles.colName]}>
+      <View style={[styles.cell, styles.cellDivider, styles.colName, styles.topCell]}>
         <CellInput
           testID="module-name"
           value={row.name}
@@ -120,6 +122,7 @@ function Row({
           value={row.keywordsText}
           onChangeText={onKeywords}
           onBlur={onBlur}
+          lineBreakJoiner=", "
           placeholder="cell, mitosis, BIO101"
           style={[styles.input, styles.flex]}
         />
@@ -144,6 +147,7 @@ function CellInput({
   value,
   onChangeText,
   onBlur,
+  lineBreakJoiner = ' ',
   placeholder,
   style,
 }: {
@@ -151,6 +155,7 @@ function CellInput({
   value: string;
   onChangeText: (v: string) => void;
   onBlur?: () => void;
+  lineBreakJoiner?: ' ' | ', ';
   placeholder: string;
   style: StyleProp<TextStyle>;
 }) {
@@ -167,7 +172,7 @@ function CellInput({
       ref={ref}
       testID={testID}
       value={value}
-      onChangeText={(text) => onChangeText(withoutBreaks(text))}
+      onChangeText={(text) => onChangeText(withoutBreaks(text, lineBreakJoiner))}
       onBlur={onBlur}
       onSubmitEditing={commit}
       onKeyDown={onKeyDown}
@@ -224,7 +229,9 @@ const styles = themed(() => StyleSheet.create({
   colColor: { width: 120 },
   colKeywords: { flex: 1 },
   colorCell: { alignItems: 'flex-start' },
-  keywordsCell: { flexDirection: 'row', alignItems: 'center' },
+  keywordsCell: { flexDirection: 'row', alignItems: 'flex-start' },
+  /** A wrapped row grows down, so its text cells start at the top. */
+  topCell: { justifyContent: 'flex-start' },
   headerCell: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   headerText: { fontFamily: fonts.regular, fontSize: 13, lineHeight: 18, color: colors.muted },
   input: {
@@ -239,7 +246,8 @@ const styles = themed(() => StyleSheet.create({
   },
   inputName: { fontFamily: fonts.medium },
   flex: { flex: 1 },
-  remove: { width: 22, height: 22, borderRadius: radius, alignItems: 'center', justifyContent: 'center' },
+  // Lined up with the first line of the keywords (6 padding + (20 line − 22) / 2).
+  remove: { width: 22, height: 22, marginTop: 5, borderRadius: radius, alignItems: 'center', justifyContent: 'center' },
   invisible: { opacity: 0 },
   newRow: { height: 32, justifyContent: 'center', paddingHorizontal: space.sm },
   newInner: { flexDirection: 'row', alignItems: 'center', gap: 6 },

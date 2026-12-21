@@ -130,6 +130,7 @@ export function SettingsPage() {
     if (isLive(status)) setVolume(clamped);
   };
   const ol = ollamaLine(ollama.status, ollama.model, pull);
+  const usesOllama = s.classifierMode !== 'classifier';
 
   return (
     <Page testID="page-settings" header={{ icon: 'settings', title: 'Settings' }}>
@@ -235,75 +236,80 @@ export function SettingsPage() {
           </Text>
         ) : null}
       </Row>
-      <Row label="Model" hint="Ollama vision model used to read the screen.">
-        <TextField
-          testID="settings-model"
-          value={model}
-          onChangeText={setModel}
-          onBlur={commitModel}
-          onSubmitEditing={commitModel}
-          style={styles.input}
-        />
-      </Row>
-      <Row label="Ollama URL" hint="Must be on this computer: localhost or 127.0.0.1.">
-        <TextField
-          testID="settings-url"
-          value={url}
-          onChangeText={setUrl}
-          onBlur={commitUrl}
-          onSubmitEditing={commitUrl}
-          style={styles.input}
-        />
-        {urlRejected ? (
-          <Text testID="settings-url-error" variant="small" color={tag.red.text}>
-            Screenshots never leave this computer, so the Ollama URL has to point at it.
-          </Text>
-        ) : null}
-      </Row>
-      <Row label="Status">
-        <View style={styles.inline}>
-          <Text testID="settings-ollama" style={styles.statusText}>
-            <Text color={tag[ol.color].text}>● </Text>
-            {ol.text}
-          </Text>
-          <Button title={checking ? 'Checking…' : 'Retry'} icon="refresh" variant="ghost" disabled={checking} onPress={retry} />
-          {ollama.status === 'down' && local && host?.appInstalled ? (
-            <Button
-              testID="settings-open-ollama"
-              title={starting ? 'Opening…' : 'Open Ollama'}
-              variant="secondary"
-              disabled={starting}
-              onPress={() => startOllama(false)}
+      {/* The on-device classifier never opens Ollama, so its settings only show for the vision LLM. */}
+      {usesOllama ? (
+        <>
+          <Row label="Model" hint="Ollama vision model used to read the screen.">
+            <TextField
+              testID="settings-model"
+              value={model}
+              onChangeText={setModel}
+              onBlur={commitModel}
+              onSubmitEditing={commitModel}
+              style={styles.input}
             />
-          ) : null}
-        </View>
-        {ollama.status === 'modelMissing' || pull.status === 'pulling' ? <ModelDownload testID="settings-pull" /> : null}
-      </Row>
-      {local && host?.promptCache ? (
-        <Row label="Memory saver" hint="Runs Ollama without the prompt cache that can hold 8 GB of RAM.">
-          <View style={styles.inline}>
-            <Text testID="settings-memory" style={styles.statusText}>
-              {MEMORY_TEXT[host.promptCache]}
-            </Text>
-            {host.promptCache === 'default' && host.server === 'app' ? (
-              <Button
-                testID="settings-restart-ollama"
-                title={starting ? 'Restarting…' : 'Restart Ollama'}
-                variant="secondary"
-                disabled={starting}
-                onPress={() => startOllama(true)}
-              />
+          </Row>
+          <Row label="Ollama URL" hint="Must be on this computer: localhost or 127.0.0.1.">
+            <TextField
+              testID="settings-url"
+              value={url}
+              onChangeText={setUrl}
+              onBlur={commitUrl}
+              onSubmitEditing={commitUrl}
+              style={styles.input}
+            />
+            {urlRejected ? (
+              <Text testID="settings-url-error" variant="small" color={tag.red.text}>
+                Screenshots never leave this computer, so the Ollama URL has to point at it.
+              </Text>
             ) : null}
-          </View>
-          {host.promptCache === 'default' && host.server !== 'app' ? (
-            <CodeBlock code="LLAMA_ARG_CACHE_RAM=0 ollama serve" style={styles.code} />
+          </Row>
+          <Row label="Status">
+            <View style={styles.inline}>
+              <Text testID="settings-ollama" style={styles.statusText}>
+                <Text color={tag[ol.color].text}>● </Text>
+                {ol.text}
+              </Text>
+              <Button title={checking ? 'Checking…' : 'Retry'} icon="refresh" variant="ghost" disabled={checking} onPress={retry} />
+              {ollama.status === 'down' && local && host?.appInstalled ? (
+                <Button
+                  testID="settings-open-ollama"
+                  title={starting ? 'Opening…' : 'Open Ollama'}
+                  variant="secondary"
+                  disabled={starting}
+                  onPress={() => startOllama(false)}
+                />
+              ) : null}
+            </View>
+            {ollama.status === 'modelMissing' || pull.status === 'pulling' ? <ModelDownload testID="settings-pull" /> : null}
+          </Row>
+          {local && host?.promptCache ? (
+            <Row label="Memory saver" hint="Runs Ollama without the prompt cache that can hold 8 GB of RAM.">
+              <View style={styles.inline}>
+                <Text testID="settings-memory" style={styles.statusText}>
+                  {MEMORY_TEXT[host.promptCache]}
+                </Text>
+                {host.promptCache === 'default' && host.server === 'app' ? (
+                  <Button
+                    testID="settings-restart-ollama"
+                    title={starting ? 'Restarting…' : 'Restart Ollama'}
+                    variant="secondary"
+                    disabled={starting}
+                    onPress={() => startOllama(true)}
+                  />
+                ) : null}
+              </View>
+              {host.promptCache === 'default' && host.server !== 'app' ? (
+                <CodeBlock code="LLAMA_ARG_CACHE_RAM=0 ollama serve" style={styles.code} />
+              ) : null}
+              {prepared === 'failed' ? (
+                <Text variant="small" color={tag.red.text}>
+                  Couldn’t restart Ollama.
+                </Text>
+              ) : null}
+            </Row>
           ) : null}
-          {prepared === 'failed' ? (
-            <Text variant="small" color={tag.red.text}>
-              Couldn’t restart Ollama.
-            </Text>
-          ) : null}
-        </Row>
+        </>
       ) : null}
 
       <SectionTitle>Focus</SectionTitle>

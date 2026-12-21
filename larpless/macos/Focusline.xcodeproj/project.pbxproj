@@ -311,6 +311,21 @@
 			shellPath = /bin/sh;
 			shellScript = "\"${SRCROOT}/scripts/build-mediaremote-adapter.sh\"\n";
 		};
+		B8F2C3D4E5F6071829304A5C /* Sign Sparkle helpers */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputPaths = (
+			);
+			name = "Sign Sparkle helpers";
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "\"${SRCROOT}/scripts/sign-sparkle.sh\"\n";
+		};
 		EA2522284877C43D39837ACC /* [CP] Copy Pods Resources */ = {
 			isa = PBXShellScriptBuildPhase;
 			buildActionMask = 2147483647;
@@ -344,21 +359,6 @@
 			shellPath = /bin/sh;
 			shellScript = "\"${PODS_ROOT}/Target Support Files/Pods-Focusline-macOS/Pods-Focusline-macOS-frameworks.sh\"\n";
 			showEnvVarsInLog = 0;
-		};
-		B8F2C3D4E5F6071829304A5C /* Sign Sparkle helpers */ = {
-			isa = PBXShellScriptBuildPhase;
-			alwaysOutOfDate = 1;
-			buildActionMask = 2147483647;
-			files = (
-			);
-			inputPaths = (
-			);
-			name = "Sign Sparkle helpers";
-			outputPaths = (
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-			shellPath = /bin/sh;
-			shellScript = "\"${SRCROOT}/scripts/sign-sparkle.sh\"\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 
