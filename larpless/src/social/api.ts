@@ -53,6 +53,8 @@ export interface PublishInput {
 export const USERNAME_RE = /^[a-z0-9_]{3,20}$/;
 /** Matches the Supabase project's Auth policy: 8+ characters with a lowercase, an uppercase, a digit and a symbol. */
 export const MIN_PASSWORD = 8;
+/** bcrypt, which Supabase Auth uses, reads only this many bytes; Auth refuses longer passwords. */
+export const MAX_PASSWORD_BYTES = 72;
 /** The symbols Supabase's "lowercase, uppercase, digits and symbols" rule accepts. */
 const PASSWORD_SYMBOL_RE = /[!@#$%^&*()_+\-=[\]{};'\\:"|<>?,./`~]/;
 export const MAX_CAPTION = 280;
@@ -75,12 +77,15 @@ const LIMIT_MESSAGES: Record<string, string> = {
   'rate_limit:friend_request': "You've sent a lot of friend requests. Try again in an hour.",
   'rate_limit:lookup': "You've looked up a lot of usernames. Try again in an hour.",
   'rate_limit:post': "You've posted a lot of sessions. Try again later.",
+  'rate_limit:recovery': 'Too many tries for this account. Try again in an hour.',
+  'rate_limit:recovery_code': "You've made a lot of recovery codes. Try again in an hour.",
 };
 
 /** A server error as a SocialError, with the database's limits explained. */
 function serverError(error: { message: string }): SocialError {
   for (const [key, text] of Object.entries(LIMIT_MESSAGES)) {
-    if (error.message.includes(key)) return new SocialError(text);
+    // Whole kinds only: rate_limit:recovery must not match rate_limit:recovery_code.
+    if (new RegExp(`${key}(?![a-z_])`).test(error.message)) return new SocialError(text);
   }
   return new SocialError(error.message);
 }
@@ -97,14 +102,28 @@ export function usernameProblem(username: string): string | null {
 /** Null when Supabase will accept it; otherwise what is missing, so sign-up fails before the round trip. */
 export function passwordProblem(password: string): string | null {
   const missing: string[] = [];
-  if (password.length < MIN_PASSWORD) missing.push(`at least ${MIN_PASSWORD} characters`);
+  // Code points, as people count characters (an emoji is two UTF-16 units but one character).
+  if ([...password].length < MIN_PASSWORD) missing.push(`at least ${MIN_PASSWORD} characters`);
   if (!/[a-z]/.test(password)) missing.push('a lowercase letter');
   if (!/[A-Z]/.test(password)) missing.push('an uppercase letter');
   if (!/[0-9]/.test(password)) missing.push('a digit');
   if (!PASSWORD_SYMBOL_RE.test(password)) missing.push('a symbol');
-  if (!missing.length) return null;
+  if (!missing.length) {
+    return utf8Length(password) > MAX_PASSWORD_BYTES
+      ? `That password is too long. The limit is ${MAX_PASSWORD_BYTES} bytes, which is fewer characters with accents or emoji.`
+      : null;
+  }
   const list = missing.length > 1 ? `${missing.slice(0, -1).join(', ')} and ${missing[missing.length - 1]}` : missing[0];
   return `Passwords need ${list}.`;
+}
+
+function utf8Length(text: string): number {
+  let n = 0;
+  for (const ch of text) {
+    const cp = ch.codePointAt(0) ?? 0;
+    n += cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4;
+  }
+  return n;
 }
 
 export const emailFor = (username: string) => `${username}@${EMAIL_DOMAIN}`;
@@ -167,6 +186,105 @@ export async function deleteAccount(client: SupabaseClient): Promise<void> {
   }
   // The tokens belong to a user that no longer exists, so only forget them here.
   await client.auth.signOut({ scope: 'local' });
+}
+
+// Recovery codes and passwords ------------------------------------------------
+// Accounts have no real email, so a recovery code (supabase/schema.sql, "Account recovery") is the
+// way back in after a forgotten password. The server keeps only its hash; the app shows it once
+// and never stores or logs it.
+
+/** Characters in a recovery code, without its dashes. */
+export const RECOVERY_CODE_LENGTH = 20;
+
+const NEEDS_SCHEMA = "This Friends server doesn't have recovery codes yet. Its owner needs to run the latest supabase/schema.sql.";
+
+/** As supabase/schema.sql's normalize_recovery_code(): upper case, no spaces or dashes, O/I/L read as 0/1/1. */
+export function normalizeRecoveryCode(raw: string): string {
+  return raw
+    .toUpperCase()
+    .replace(/O/g, '0')
+    .replace(/[IL]/g, '1')
+    .replace(/[^0-9A-Z]/g, '');
+}
+
+function recoveryError(error: { message: string; code?: string }): SocialError {
+  if (error.code === MISSING_FUNCTION) return new SocialError(NEEDS_SCHEMA);
+  return serverError(error);
+}
+
+/** auth.updateUser's refusal of a new password, worded for people. */
+function passwordUpdateError(error: { message: string; code?: string }): SocialError {
+  if (error.code === 'same_password') return new SocialError("That's already your password.");
+  if (error.code === 'weak_password') return new SocialError(`That password is too weak for this server. ${error.message}`);
+  if (error.code === 'reauthentication_needed') {
+    return new SocialError('This server wants a recent sign-in first. Sign out, sign back in and try again.');
+  }
+  return new SocialError(error.message);
+}
+
+/** Makes the signed-in account a new recovery code (the old one stops working) and returns it. */
+export async function createRecoveryCode(client: SupabaseClient): Promise<string> {
+  const { data, error } = await client.rpc('create_recovery_code');
+  if (error) throw recoveryError(error);
+  if (typeof data !== 'string' || !data) throw new SocialError("The server didn't send a recovery code. Try again.");
+  return data;
+}
+
+/** When the signed-in account's recovery code was made (ms since the epoch), or null if it has none. */
+export async function recoveryCodeCreatedAt(client: SupabaseClient): Promise<number | null> {
+  const { data, error } = await client.rpc('recovery_code_created_at');
+  if (error) throw recoveryError(error);
+  if (typeof data !== 'string' || !data) return null;
+  const at = Date.parse(data);
+  return Number.isFinite(at) ? at : null;
+}
+
+/**
+ * Forgot password. `client` must be a throwaway one (supabase.ts newResetSupabase): the server checks the
+ * code and hands back a one-time password, which signs `client` in so that Supabase Auth itself sets the
+ * new password, by the same rules as sign-up. Then the account gets its next code, which is returned
+ * (null if making it failed: the old code still works then, and Friends offers a new one). The app's
+ * own client isn't signed in here; the caller does that with the new password.
+ * If Auth refuses the password, the code still works, so the user can try another.
+ */
+export async function resetPassword(client: SupabaseClient, rawUsername: string, rawCode: string, password: string): Promise<string | null> {
+  const username = normalizeUsername(rawUsername);
+  if (!username) throw new SocialError('Enter your username.');
+  if (normalizeRecoveryCode(rawCode).length !== RECOVERY_CODE_LENGTH) {
+    throw new SocialError(`Recovery codes have ${RECOVERY_CODE_LENGTH} letters and digits, in four groups of five.`);
+  }
+  const weak = passwordProblem(password);
+  if (weak) throw new SocialError(weak);
+  const { data, error } = await client.rpc('redeem_recovery_code', { p_username: username, p_code: rawCode });
+  if (error) throw recoveryError(error);
+  if (typeof data !== 'string' || !data) throw new SocialError('Wrong username or recovery code.');
+  try {
+    await signIn(client, username, data);
+    const updated = await client.auth.updateUser({ password });
+    if (updated.error) {
+      const why = passwordUpdateError(updated.error);
+      throw new SocialError(`${why.message} Your recovery code still works, so choose another password and try again.`);
+    }
+    try {
+      return await createRecoveryCode(client);
+    } catch (e) {
+      console.warn('[social] recovery code after a reset failed:', e instanceof Error ? e.message : String(e));
+      return null;
+    }
+  } finally {
+    // Ends the one-time session on the server too; the app's own client signs in separately.
+    await client.auth.signOut({ scope: 'local' }).catch(() => {});
+  }
+}
+
+/** Sets a new password for the signed-in account, then signs out its other devices. */
+export async function changePassword(client: SupabaseClient, password: string): Promise<void> {
+  const weak = passwordProblem(password);
+  if (weak) throw new SocialError(weak);
+  const { error } = await client.auth.updateUser({ password });
+  if (error) throw passwordUpdateError(error);
+  const others = await client.auth.signOut({ scope: 'others' });
+  if (others.error) console.warn('[social] signing out other devices failed:', others.error.message);
 }
 
 export async function getProfile(client: SupabaseClient, userId: string): Promise<Profile> {

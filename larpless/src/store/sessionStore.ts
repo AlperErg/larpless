@@ -108,6 +108,7 @@ export const useSessionStore = create<SessionStore>()(() => ({
   resume: () => getSessionController().resume(),
   end: () => getSessionController().end(),
   relabelChunk: (chunkId, patch) => getSessionController().relabelChunk(chunkId, patch),
+  relabelChunks: (chunkIds, patch) => getSessionController().relabelChunks(chunkIds, patch),
   setSound: (id) => getSessionController().setSound(id),
   setVolume: (v) => getSessionController().setVolume(v),
   togglePomodoro: () => getSessionController().togglePomodoro(),

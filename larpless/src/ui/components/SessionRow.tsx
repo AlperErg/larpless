@@ -20,7 +20,7 @@ export function SessionRowHeader({ s, modules }: { s: SessionSummary; modules: S
         {formatDuration(s.totalS)}
       </Text>
       <Text muted style={styles.pct}>{`${s.focusPct}%`}</Text>
-      <BreakdownBar entries={relookBreakdown(s.breakdown, modules)} height={6} style={styles.bar} />
+      <BreakdownBar entries={relookBreakdown(s.breakdown, modules)} height={6} animate={false} style={styles.bar} />
     </View>
   );
 }

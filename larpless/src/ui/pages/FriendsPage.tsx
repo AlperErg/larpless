@@ -7,6 +7,7 @@ import { useNavStore } from '../../store/navStore';
 import { useSocialStore } from '../../store/socialStore';
 import { Button, Callout, Segmented, Tag, Text } from '../components';
 import { Avatar, PostCard } from '../components/PostCard';
+import { RecoveryCodeCard } from '../components/RecoveryCodeCard';
 import { TextField } from '../components/TextField';
 import { Page } from '../layout/Page';
 import { errorText } from '../lib/social';
@@ -14,6 +15,13 @@ import { colors, space, tag, themed } from '../theme';
 import { AuthGate } from './LoginPage';
 
 type Tab = 'feed' | 'friends';
+
+/**
+ * Posts shown before "Show more", and how many each press adds. Every mounted post's text redraws as the page
+ * scrolls on macOS, and 50 cards (~850 texts) also overflow React Native's 256-entry text cache, so each redraw
+ * rebuilt its string and font: scrolling lagged.
+ */
+export const FEED_PAGE = 10;
 
 export function FriendsPage() {
   const status = useSocialStore((s) => s.status);
@@ -57,6 +65,7 @@ export function FriendsPage() {
           <Button testID="friends-signout" title="Sign out" variant="secondary" onPress={() => signOut().catch(() => {})} />
         ),
       }}>
+      <RecoveryNotice />
       <Segmented<Tab>
         testID="friends-tab"
         value={tab}
@@ -75,6 +84,48 @@ export function FriendsPage() {
   );
 }
 
+/** A code just made, or, for an account without one (made before codes existed), an offer to make one. */
+function RecoveryNotice() {
+  const pending = useSocialStore((s) => s.pendingRecoveryCode);
+  const missing = useSocialStore((s) => s.recoveryCodeAt === null);
+  const createRecoveryCode = useSocialStore((s) => s.createRecoveryCode);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  if (pending) return <RecoveryCodeCard style={styles.notice} />;
+  if (!missing) return null;
+
+  const make = () => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    createRecoveryCode()
+      .catch((e: unknown) => setError(errorText(e)))
+      .finally(() => setBusy(false));
+  };
+
+  return (
+    <Callout testID="recovery-missing" icon="key" tone="yellow" style={styles.notice}>
+      <Text>
+        Make a recovery code. Accounts have no email, so if you forget your password, the code is the only way back in.
+      </Text>
+      {error ? (
+        <Text testID="recovery-missing-error" variant="small" color={tag.red.text} style={styles.noticeError}>
+          {error}
+        </Text>
+      ) : null}
+      <Button
+        testID="recovery-make"
+        title={busy ? 'Making…' : 'Make a recovery code'}
+        variant="secondary"
+        disabled={busy}
+        onPress={make}
+        style={styles.noticeButton}
+      />
+    </Callout>
+  );
+}
+
 function FeedTab({ onAddFriends }: { onAddFriends: () => void }) {
   const feed = useSocialStore((s) => s.feed);
   const feedLoaded = useSocialStore((s) => s.feedLoaded);
@@ -83,6 +134,8 @@ function FeedTab({ onAddFriends }: { onAddFriends: () => void }) {
   const userId = useSocialStore((s) => s.userId);
   const friendCount = useSocialStore((s) => s.lists.friends.length);
   const refresh = useSocialStore((s) => s.refresh);
+  const [shown, setShown] = useState(FEED_PAGE);
+  const rest = feed.length - shown;
 
   return (
     <View testID="friends-feed">
@@ -112,7 +165,20 @@ function FeedTab({ onAddFriends }: { onAddFriends: () => void }) {
           {friendCount ? null : <Button title="Add friends" variant="secondary" onPress={onAddFriends} style={styles.calloutButton} />}
         </Callout>
       ) : (
-        feed.map((p) => <PostCard key={p.id} testID={`post-${p.id}`} post={p} mine={p.userId === userId} style={styles.card} />)
+        <>
+          {(rest > 0 ? feed.slice(0, shown) : feed).map((p) => (
+            <PostCard key={p.id} testID={`post-${p.id}`} post={p} mine={p.userId === userId} style={styles.card} />
+          ))}
+          {rest > 0 ? (
+            <Button
+              testID="feed-more"
+              title={`Show ${Math.min(rest, FEED_PAGE)} more`}
+              variant="secondary"
+              onPress={() => setShown((n) => n + FEED_PAGE)}
+              style={styles.more}
+            />
+          ) : null}
+        </>
       )}
     </View>
   );
@@ -254,7 +320,11 @@ const styles = themed(() => StyleSheet.create({
   tabBody: { marginTop: space.lg },
   block: { marginTop: space.lg },
   card: { marginTop: space.lg },
+  more: { alignSelf: 'flex-start', marginTop: space.lg },
   calloutButton: { marginTop: space.sm },
+  noticeButton: { marginTop: space.sm, alignSelf: 'flex-start' },
+  notice: { marginBottom: space.lg, maxWidth: 560 },
+  noticeError: { marginTop: space.xs },
   addRow: { marginTop: space.sm },
   addInput: { width: 240 },
   message: { marginTop: space.sm },

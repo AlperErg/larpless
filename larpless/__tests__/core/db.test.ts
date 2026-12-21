@@ -59,6 +59,18 @@ describe('db', () => {
     expect(await db.updateChunk({ ...ch, id: 'other' })).toBe(false);
   });
 
+  it('updateChunks replaces several by id with one write per session', async () => {
+    const kv = createMemoryKv();
+    const db = createDb(kv);
+    for (const c of fixtureChunks.slice(0, 5)) await db.appendChunk(c);
+    const writes = jest.spyOn(kv, 'setItem');
+    const relabelled = fixtureChunks.slice(1, 4).map((c): Chunk => ({ ...c, kind: 'away', moduleId: null, reason: null, source: 'user' }));
+    expect(await db.updateChunks([...relabelled, { ...fixtureChunks[0], id: 'other' }])).toBe(3);
+    expect(writes).toHaveBeenCalledTimes(1);
+    const stored = await db.getChunks(fixtureChunks[0].sessionId);
+    expect(stored.map((c) => c.kind)).toEqual([fixtureChunks[0].kind, 'away', 'away', 'away', fixtureChunks[4].kind]);
+  });
+
   it('resets an Ollama URL that is not on this machine', async () => {
     const kv = createMemoryKv();
     const db = createDb(kv);

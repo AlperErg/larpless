@@ -204,3 +204,116 @@ it('unpublish deletes my post and forgets the session was posted; a failure keep
   // A friend's post that happens to share the local id stays in the feed.
   expect(store.getState().feed.map((p) => p.id)).toEqual(['p2']);
 });
+
+describe('recovery codes', () => {
+  const CODE = '7KQ2M-9XWZT-0B4RD-HN3VE';
+
+  it('loads when the code was made on sign-in, and null without one', async () => {
+    const f = fakeSupabase({
+      profiles: [{ data: { id: 'u1', username: 'ada' } }],
+      'rpc:recovery_code_created_at': [{ data: null }],
+    });
+    const store = createSocialStore(() => f.client, true);
+    store.getState().init();
+    expect(store.getState().recoveryCodeAt).toBeUndefined();
+    f.emitAuth({ user: { id: 'u1' } });
+    await flush();
+    expect(f.rpc).toHaveBeenCalledWith('recovery_code_created_at');
+    expect(store.getState().recoveryCodeAt).toBeNull();
+  });
+
+  it('sign-up makes the first code and shows it until it is dismissed', async () => {
+    const f = fakeSupabase({ 'rpc:create_recovery_code': [{ data: CODE }] });
+    const store = createSocialStore(() => f.client, true);
+    store.getState().init();
+    await store.getState().signUp('ada', 'Secret-12');
+    expect(store.getState().pendingRecoveryCode).toBe(CODE);
+    // The sign-in that follows keeps it, and an older "no code" answer doesn't overwrite the new date.
+    f.emitAuth({ user: { id: 'u1' } });
+    await flush();
+    expect(store.getState().pendingRecoveryCode).toBe(CODE);
+    expect(store.getState().recoveryCodeAt).toEqual(expect.any(Number));
+    store.getState().dismissRecoveryCode();
+    expect(store.getState().pendingRecoveryCode).toBeNull();
+  });
+
+  it('sign-up still succeeds when the code cannot be made (Friends offers one later)', async () => {
+    const f = fakeSupabase({ 'rpc:create_recovery_code': [{ error: { message: 'boom' } }] });
+    const store = createSocialStore(() => f.client, true);
+    await store.getState().signUp('ada', 'Secret-12');
+    expect(store.getState().pendingRecoveryCode).toBeNull();
+  });
+
+  /** A store whose resets go through their own client, as in the app. */
+  const withResetClient = (script: Parameters<typeof fakeSupabase>[0]) => {
+    const app = fakeSupabase();
+    const reset = fakeSupabase(script);
+    const store = createSocialStore(() => app.client, true, () => reset.client);
+    store.getState().init();
+    return { app, reset, store };
+  };
+  const resetScript = () => ({ 'rpc:redeem_recovery_code': [{ data: 'one-time' }], 'rpc:create_recovery_code': [{ data: CODE }] });
+
+  it('a reset sets the password on its own client, shows the next code and signs the app in with the new password', async () => {
+    const { app, reset, store } = withResetClient(resetScript());
+    await store.getState().resetPassword('ada', 'AAAAA-AAAAA-AAAAA-AAAAA', 'Secret-12');
+    expect(reset.auth.updateUser).toHaveBeenCalledWith({ password: 'Secret-12' });
+    expect(app.rpc).not.toHaveBeenCalled();
+    expect(app.auth.signInWithPassword).toHaveBeenCalledWith({ email: 'ada@larpless.local', password: 'Secret-12' });
+    expect(store.getState().pendingRecoveryCode).toBe(CODE);
+    app.emitAuth({ user: { id: 'u1' } });
+    await flush();
+    expect(store.getState().pendingRecoveryCode).toBe(CODE);
+  });
+
+  it('a reset whose sign-in fails keeps the new code on screen and says the password changed', async () => {
+    const { app, store } = withResetClient(resetScript());
+    app.auth.signInWithPassword.mockResolvedValue({ data: {}, error: { message: 'Network request failed' } });
+    await expect(store.getState().resetPassword('ada', 'AAAAA-AAAAA-AAAAA-AAAAA', 'Secret-12')).rejects.toThrow(
+      /Your password is changed, but signing in failed/,
+    );
+    app.emitAuth(null);
+    await flush();
+    expect(store.getState().pendingRecoveryCode).toBe(CODE);
+  });
+
+  it('a reset that Auth refuses leaves no code and never signs the app in', async () => {
+    const { app, reset, store } = withResetClient(resetScript());
+    reset.auth.updateUser.mockResolvedValueOnce({ data: {}, error: { message: 'Too weak.', code: 'weak_password' } });
+    await expect(store.getState().resetPassword('ada', 'AAAAA-AAAAA-AAAAA-AAAAA', 'Secret-12')).rejects.toThrow(/code still works/);
+    expect(app.auth.signInWithPassword).not.toHaveBeenCalled();
+    expect(store.getState().pendingRecoveryCode).toBeNull();
+  });
+
+  it("signing in as another account drops a failed reset's code; the same account keeps it", async () => {
+    const { app, store } = withResetClient(resetScript());
+    app.auth.signInWithPassword.mockResolvedValue({ data: {}, error: { message: 'Network request failed' } });
+    await expect(store.getState().resetPassword('ada', 'AAAAA-AAAAA-AAAAA-AAAAA', 'Secret-12')).rejects.toThrow();
+    await store.getState().signIn('@Ada', 'Secret-12').catch(() => {});
+    expect(store.getState().pendingRecoveryCode).toBe(CODE);
+    await store.getState().signIn('grace', 'Secret-12').catch(() => {});
+    expect(store.getState().pendingRecoveryCode).toBeNull();
+  });
+
+  it('signing out forgets a code that was still on screen', async () => {
+    const f = fakeSupabase({ profiles: [{ data: { id: 'u1', username: 'ada' } }], 'rpc:create_recovery_code': [{ data: CODE }] });
+    const store = createSocialStore(() => f.client, true);
+    store.getState().init();
+    f.emitAuth({ user: { id: 'u1' } });
+    await flush();
+    await store.getState().createRecoveryCode();
+    expect(store.getState()).toMatchObject({ pendingRecoveryCode: CODE, recoveryCodeAt: expect.any(Number) });
+    f.emitAuth(null);
+    await flush();
+    expect(store.getState().pendingRecoveryCode).toBeNull();
+  });
+
+  it('making a code or changing the password needs a signed-in user', async () => {
+    const f = fakeSupabase();
+    const store = createSocialStore(() => f.client, true);
+    await expect(store.getState().createRecoveryCode()).rejects.toThrow('Sign in first.');
+    await expect(store.getState().changePassword('Secret-12')).rejects.toThrow('Sign in first.');
+    expect(f.rpc).not.toHaveBeenCalled();
+    expect(f.auth.updateUser).not.toHaveBeenCalled();
+  });
+});

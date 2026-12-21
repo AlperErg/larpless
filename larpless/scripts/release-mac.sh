@@ -136,5 +136,5 @@ cat <<EOF
 
 To publish, in this order (installed apps start downloading as soon as the appcast is live):
   1. gh release create v$VERSION "$DMG" --title "LarpLess $VERSION"   (or upload it to an existing release)
-  2. in $SITE_REPO, commit public/appcast.xml and push it to main; Netlify then serves it at larpless.app/appcast.xml
+  2. in $SITE_REPO, commit public/appcast.xml and push it to main; Cloudflare then serves it at larpless.app/appcast.xml
 EOF

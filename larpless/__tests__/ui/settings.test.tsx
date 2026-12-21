@@ -408,6 +408,64 @@ describe('Settings page', () => {
     act(() => signedOut.unmount());
   });
 
+  it('changes the password with a confirmation, and shows why it failed', async () => {
+    const changePassword = jest
+      .fn<Promise<void>, [string]>()
+      .mockRejectedValueOnce(new Error("That's already your password."))
+      .mockResolvedValueOnce(undefined);
+    act(() => useSocialStore.setState({ status: 'signedIn', userId: 'u1', profile: { id: 'u1', username: 'ada' }, changePassword }));
+    const r = render();
+    expect(byID(r, 'settings-new-password')).toBeUndefined();
+    await press(byTestID(r, 'settings-change-password'));
+    act(() => byTestID(r, 'settings-new-password', 'onChangeText').props.onChangeText('Secret-12'));
+    act(() => byTestID(r, 'settings-confirm-password', 'onChangeText').props.onChangeText('Secret-13'));
+    await press(byTestID(r, 'settings-password-save'));
+    expect(changePassword).not.toHaveBeenCalled();
+    expect(textOf(byID(r, 'settings-password-error'))).toContain("don't match");
+
+    act(() => byTestID(r, 'settings-confirm-password', 'onChangeText').props.onChangeText('Secret-12'));
+    await press(byTestID(r, 'settings-password-save'));
+    expect(changePassword).toHaveBeenCalledWith('Secret-12');
+    expect(textOf(byID(r, 'settings-password-error'))).toContain('already your password');
+
+    await press(byTestID(r, 'settings-password-save'));
+    expect(changePassword).toHaveBeenCalledTimes(2);
+    expect(byID(r, 'settings-new-password')).toBeUndefined();
+    expect(textOf(byID(r, 'settings-password-done'))).toContain('Password changed.');
+    act(() => r.unmount());
+  });
+
+  it('shows when the recovery code was made and makes a new one, shown once', async () => {
+    const createRecoveryCode = jest.fn(async () => {
+      useSocialStore.setState({ pendingRecoveryCode: '7KQ2M-9XWZT-0B4RD-HN3VE', recoveryCodeAt: Date.parse('2026-12-16T12:00:00') });
+    });
+    act(() =>
+      useSocialStore.setState({
+        status: 'signedIn',
+        userId: 'u1',
+        profile: { id: 'u1', username: 'ada' },
+        recoveryCodeAt: Date.parse('2026-12-01T12:00:00'),
+        pendingRecoveryCode: null,
+        createRecoveryCode,
+      }),
+    );
+    const r = render();
+    expect(textOf(r)).toContain('Made Tuesday 1 December 2026.');
+    await press(byTestID(r, 'settings-recovery-code'));
+    expect(createRecoveryCode).toHaveBeenCalled();
+    expect(textOf(r)).toContain('7KQ2M-9XWZT-0B4RD-HN3VE');
+    await press(byTestID(r, 'recovery-code-done'));
+    expect(textOf(r)).not.toContain('7KQ2M-9XWZT-0B4RD-HN3VE');
+    expect(textOf(r)).toContain('Made Wednesday 16 December 2026.');
+    act(() => r.unmount());
+
+    act(() => useSocialStore.setState({ recoveryCodeAt: null }));
+    const none = render();
+    expect(textOf(none)).toContain("You don't have one yet.");
+    expect(textOf(byID(none, 'settings-recovery-code'))).toContain('Make a recovery code');
+    act(() => none.unmount());
+  });
+
   it('deletes the account only after a second, explicit click, and shows why it failed', async () => {
     const deleteAccount = jest
       .fn<Promise<void>, []>()

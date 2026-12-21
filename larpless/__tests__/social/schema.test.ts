@@ -16,9 +16,10 @@ import type { TestPostgres } from '../../test/pglite';
 
 const SCHEMA = readFileSync(join(__dirname, '../../supabase/schema.sql'), 'utf8');
 
-// The parts of a Supabase project that schema.sql relies on: the two API roles, auth.users,
-// auth.uid() (reads the JWT subject the API sets per request) and the default table grants
-// (Supabase grants everything to anon/authenticated and leaves the filtering to RLS).
+// The parts of a Supabase project that schema.sql relies on: the two API roles, auth.users and the
+// session tables a password reset clears, the extensions schema (pgcrypto), auth.uid() (reads the
+// JWT subject the API sets per request) and the default table grants (Supabase grants everything
+// to anon/authenticated and leaves the filtering to RLS).
 const SUPABASE_STUB = `
   create role anon nologin;
   create role authenticated nologin;
@@ -26,8 +27,20 @@ const SUPABASE_STUB = `
   grant usage on schema auth to anon, authenticated;
   create table auth.users (
     id uuid primary key default gen_random_uuid(),
-    raw_user_meta_data jsonb not null default '{}'::jsonb
+    raw_user_meta_data jsonb not null default '{}'::jsonb,
+    encrypted_password text,
+    updated_at timestamptz
   );
+  create table auth.sessions (
+    id uuid primary key default gen_random_uuid(),
+    user_id uuid not null references auth.users (id) on delete cascade
+  );
+  create table auth.refresh_tokens (
+    id bigserial primary key,
+    user_id varchar(255),
+    session_id uuid references auth.sessions (id) on delete cascade
+  );
+  create schema extensions;
   create function auth.uid() returns uuid language sql stable as $$
     select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid
   $$;
@@ -105,7 +118,7 @@ afterAll(async () => {
 });
 
 beforeEach(async () => {
-  await db.exec('delete from public.posts; delete from public.friendships; delete from public.rate_events;');
+  await db.exec('delete from public.posts; delete from public.friendships; delete from public.rate_events; delete from public.recovery_codes; delete from public.recovery_attempts;');
 });
 
 const usernamesVisibleTo = async (who: Who) =>
@@ -494,6 +507,180 @@ describe('rate limits (#7)', () => {
   });
 });
 
+describe('account recovery', () => {
+  const CODE_RE = /^[0-9A-HJKMNP-TV-Z]{5}(-[0-9A-HJKMNP-TV-Z]{5}){3}$/;
+  const WRONG = 'AAAAA-AAAAA-AAAAA-AAAAA';
+
+  const createCode = async (who: User) => (await as<{ code: string }>(who, 'select public.create_recovery_code() as code')).rows[0].code;
+
+  /** Step one of a reset: the one-time password, or null. */
+  const redeem = async (who: Who, username: string, code: string) =>
+    (await as<{ pw: string | null }>(who, 'select public.redeem_recovery_code($1, $2) as pw', [username, code])).rows[0].pw;
+
+  /** The same code with its last character changed: right first group, wrong code. */
+  const tail = (code: string) => code.slice(0, -1) + (code.endsWith('0') ? '1' : '0');
+
+  const passwordIs = async (user: User, password: string) =>
+    (
+      await db.query<{ ok: boolean }>(
+        'select coalesce(encrypted_password = extensions.crypt($2, encrypted_password), false) as ok from auth.users where id = $1',
+        [ids[user], password],
+      )
+    ).rows[0].ok;
+
+  beforeEach(async () => {
+    await db.query('update auth.users set encrypted_password = null');
+  });
+
+  it('makes a code for the caller, shows it once and stores only its hashes', async () => {
+    const code = await createCode('alice');
+    expect(code).toMatch(CODE_RE);
+    const stored = await db.query<{ user_id: string; hash: string; prefix: string }>(
+      "select user_id, encode(code_hash, 'hex') as hash, encode(prefix_hash, 'hex') as prefix from public.recovery_codes",
+    );
+    expect(stored.rows).toHaveLength(1);
+    expect(stored.rows[0].user_id).toBe(ids.alice);
+    expect(stored.rows[0].hash).not.toContain(code.replace(/-/g, ''));
+    expect(stored.rows[0].prefix).toMatch(/^[0-9a-f]{64}$/);
+    const made = await as<{ at: string | null }>('alice', 'select public.recovery_code_created_at() as at');
+    expect(made.rows[0].at).not.toBeNull();
+    const none = await as<{ at: string | null }>('bob', 'select public.recovery_code_created_at() as at');
+    expect(none.rows[0].at).toBeNull();
+  });
+
+  it('a new code replaces the old one', async () => {
+    const first = await createCode('alice');
+    const second = await createCode('alice');
+    expect(second).not.toBe(first);
+    expect(await redeem('anon', 'alice', first)).toBeNull();
+    expect(await redeem('anon', 'alice', second)).toEqual(expect.any(String));
+  });
+
+  it('signed out, the code signs every device out and sets a one-time password; the new one is left to Auth', async () => {
+    const code = await createCode('alice');
+    await db.query("update auth.users set encrypted_password = extensions.crypt('Old-password1', extensions.gen_salt('bf', 4)) where id = $1", [ids.alice]);
+    for (const user of ['alice', 'bob'] as const) {
+      const s = await db.query<{ id: string }>('insert into auth.sessions (user_id) values ($1) returning id', [ids[user]]);
+      await db.query('insert into auth.refresh_tokens (user_id, session_id) values ($1, $2), ($1, null)', [ids[user], s.rows[0].id]);
+    }
+
+    const oneTime = await redeem('anon', 'alice', code);
+
+    expect(oneTime).toMatch(/^[A-Za-z0-9+/]{40}$/);
+    expect(await passwordIs('alice', oneTime!)).toBe(true);
+    expect(await passwordIs('alice', 'Old-password1')).toBe(false);
+    const hash = await db.query<{ h: string }>('select encrypted_password as h from auth.users where id = $1', [ids.alice]);
+    expect(hash.rows[0].h).toMatch(/^\$2a\$10\$/); // bcrypt, as Supabase Auth checks it
+    const left = await db.query<{ user_id: string }>(
+      'select user_id::text from auth.sessions union all select user_id from auth.refresh_tokens order by 1',
+    );
+    expect(left.rows.map((r) => r.user_id)).toEqual([ids.bob, ids.bob, ids.bob]); // bob keeps their session and both tokens
+    // The code keeps working until the app, signed in, makes the next one.
+    const again = await redeem('anon', 'alice', code);
+    expect(again).not.toBe(oneTime);
+    const next = await createCode('alice');
+    expect(await redeem('anon', 'alice', code)).toBeNull();
+    expect(await redeem('anon', 'alice', next)).toEqual(expect.any(String));
+  });
+
+  it('no longer takes a password itself, so the rules stay with Supabase Auth', async () => {
+    const fns = await db.query<{ name: string }>(
+      "select proname as name from pg_proc where pronamespace = 'public'::regnamespace and proname in ('reset_password_with_code', 'password_acceptable', 'check_rate_for')",
+    );
+    expect(fns.rows).toEqual([]);
+  });
+
+  it('reads the code and username the way people type them', async () => {
+    const code = await createCode('alice');
+    const typed = ` ${code.toLowerCase().replace(/-/g, ' ').replace(/0/g, 'o').replace(/1/g, 'l')} `;
+    expect(await redeem('anon', ' @Alice ', typed)).toEqual(expect.any(String));
+  });
+
+  it('a wrong code, a wrong username or no code at all gets the same null, and nothing changes', async () => {
+    const code = await createCode('alice');
+    expect(await redeem('anon', 'alice', WRONG)).toBeNull();
+    expect(await redeem('anon', 'alice', tail(code))).toBeNull();
+    expect(await redeem('anon', 'alice', code.slice(0, -1))).toBeNull();
+    expect(await redeem('anon', 'bob', code)).toBeNull(); // bob has no code
+    expect(await redeem('anon', 'nobody_here', code)).toBeNull();
+    expect(await redeem('anon', 'not a username!', code)).toBeNull();
+    expect(await redeem('anon', 'alice', '')).toBeNull();
+    const pw = await db.query<{ n: number }>('select count(*)::int as n from auth.users where encrypted_password is not null');
+    expect(pw.rows[0].n).toBe(0);
+  });
+
+  it("strangers' wrong guesses can't use up the owner's tries", async () => {
+    const code = await createCode('alice');
+    for (let i = 0; i < 20; i++) expect(await redeem('anon', 'alice', WRONG)).toBeNull();
+    // Misses have their own limit…
+    await expect(redeem('anon', 'alice', WRONG)).rejects.toMatchObject({ message: expect.stringContaining('rate_limit:recovery') });
+    // …which the owner, whose first group matches, never meets.
+    expect(await redeem('anon', 'alice', code)).toEqual(expect.any(String));
+  });
+
+  it('allows the owner 10 tries an hour once the first group matches, wrong ones included', async () => {
+    const code = await createCode('alice');
+    for (let i = 0; i < 10; i++) expect(await redeem('anon', 'alice', tail(code))).toBeNull();
+    await expect(redeem('anon', 'alice', code)).rejects.toMatchObject({ message: expect.stringContaining('rate_limit:recovery') });
+    // Only alice's username is limited.
+    expect(await redeem('anon', 'bob', WRONG)).toBeNull();
+  });
+
+  it("answers the same for a username with no account, so resets don't show which ones exist", async () => {
+    await createCode('alice');
+    const answers = async (username: string) => {
+      const out: string[] = [];
+      for (let i = 0; i < 22; i++) {
+        out.push(await redeem('anon', username, WRONG).then(String, (e: Error) => e.message));
+      }
+      return out;
+    };
+    const real = await answers('alice');
+    expect(real.slice(0, 20)).toEqual(Array(20).fill('null'));
+    expect(real.slice(20)).toEqual(['rate_limit:recovery', 'rate_limit:recovery']);
+    expect(await answers('nobody_here')).toEqual(real);
+    // Attempts are kept by username hash, never by account or as typed.
+    const kept = await db.query<{ hash: string }>("select distinct encode(name_hash, 'hex') as hash from public.recovery_attempts");
+    expect(kept.rows).toHaveLength(2);
+    expect(kept.rows.map((r) => r.hash).join()).not.toMatch(/alice|nobody/);
+  });
+
+  it('a code made before the first-group check existed still works, under the strict limit', async () => {
+    const code = await createCode('alice');
+    await db.query('update public.recovery_codes set prefix_hash = null');
+    for (let i = 0; i < 10; i++) expect(await redeem('anon', 'alice', WRONG)).toBeNull();
+    await expect(redeem('anon', 'alice', code)).rejects.toMatchObject({ message: expect.stringContaining('rate_limit:recovery') });
+    await db.query('delete from public.recovery_attempts');
+    expect(await redeem('anon', 'alice', code)).toEqual(expect.any(String));
+  });
+
+  it('nobody can make a code for someone else through the API, or make one while signed out', async () => {
+    await expect(as('anon', 'select public.create_recovery_code()')).rejects.toMatchObject({ code: '42501' });
+    await expect(as('anon', 'select public.recovery_code_created_at()')).rejects.toMatchObject({ code: '42501' });
+    for (const who of ['anon', 'carol'] as const) {
+      await expect(as(who, 'select public.new_recovery_code($1)', [ids.alice])).rejects.toMatchObject({ code: '42501' });
+      await expect(as(who, 'select public.admin_issue_recovery_code($1)', ['alice'])).rejects.toMatchObject({ code: '42501' });
+      await expect(as(who, 'select * from public.recovery_codes')).rejects.toMatchObject({ code: '42501' });
+      await expect(as(who, 'select * from public.recovery_attempts')).rejects.toMatchObject({ code: '42501' });
+    }
+  });
+
+  it('the administrator can issue a code in the SQL editor for someone who never made one', async () => {
+    const code = (await db.query<{ code: string }>('select public.admin_issue_recovery_code($1) as code', ['@Bob'])).rows[0].code;
+    expect(code).toMatch(CODE_RE);
+    const oneTime = await redeem('anon', 'bob', code);
+    expect(await passwordIs('bob', oneTime!)).toBe(true);
+    await expect(db.query('select public.admin_issue_recovery_code($1)', ['nobody_here'])).rejects.toMatchObject({
+      message: expect.stringContaining('no account with the username nobody_here'),
+    });
+  });
+
+  it('making codes counts towards a limit too', async () => {
+    await db.query("insert into public.rate_events (user_id, kind) select $1, 'recovery_code' from generate_series(1, 10)", [ids.carol]);
+    await expect(createCode('carol')).rejects.toMatchObject({ message: expect.stringContaining('rate_limit:recovery_code') });
+  });
+});
+
 describe('sign-up cap (#14, until there is a CAPTCHA)', () => {
   it('refuses new accounts once 500 were created in the last hour', async () => {
     const recent = await db.query<{ n: number }>("select count(*)::int as n from public.profiles where created_at > now() - interval '1 hour'");
@@ -560,8 +747,14 @@ describe('hardening', () => {
           [role],
         )
       ).rows.map((r) => r.name);
-    expect(await callable('anon')).toEqual([]);
-    expect(await callable('authenticated')).toEqual(['delete_account', 'find_profile']);
+    expect(await callable('anon')).toEqual(['redeem_recovery_code']);
+    expect(await callable('authenticated')).toEqual([
+      'create_recovery_code',
+      'delete_account',
+      'find_profile',
+      'recovery_code_created_at',
+      'redeem_recovery_code',
+    ]);
   });
 
   it('signed-out callers have no privileges on any table, so RLS is not the only wall', async () => {

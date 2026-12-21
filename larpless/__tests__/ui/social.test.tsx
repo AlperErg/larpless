@@ -11,7 +11,8 @@ import { useSocialStore } from '../../src/store/socialStore';
 import type { SocialStore } from '../../src/store/socialStore';
 import { SharePanel } from '../../src/ui/components/SharePanel';
 import { buildCommands } from '../../src/ui/layout/CommandPalette';
-import { FriendsPage } from '../../src/ui/pages/FriendsPage';
+import { PostCard } from '../../src/ui/components/PostCard';
+import { FEED_PAGE, FriendsPage } from '../../src/ui/pages/FriendsPage';
 import { PRIVACY_URL, TERMS_URL } from '../../src/ui/lib/links';
 
 function textOf(r: ReactTestRenderer): string {
@@ -194,6 +195,94 @@ describe('FriendsPage', () => {
     expect(textOf(r)).toContain("Those passwords don't match.");
   });
 
+  it('resets a forgotten password with a recovery code from the sign-in screen', async () => {
+    const resetPassword = jest.fn(async () => {});
+    act(() => useSocialStore.setState({ status: 'signedOut', resetPassword }));
+    const r = await render(<FriendsPage />);
+    await act(async () => byTestID(r, 'login-forgot').props.onPress());
+    expect(r.root.findAll((n) => n.props.testID === 'page-reset').length).toBeGreaterThan(0);
+    expect(textOf(r)).toContain('support@larpless.app');
+    await act(async () => byTestID(r, 'reset-username', 'onChangeText').props.onChangeText('ada'));
+    await act(async () => byTestID(r, 'reset-code', 'onChangeText').props.onChangeText('7KQ2M-9XWZT-0B4RD-HN3VE'));
+    await act(async () => byTestID(r, 'reset-password', 'onChangeText').props.onChangeText('Secret-12'));
+    await act(async () => byTestID(r, 'reset-confirm', 'onChangeText').props.onChangeText('Secret-1'));
+    await act(async () => byTestID(r, 'reset-submit').props.onPress());
+    expect(resetPassword).not.toHaveBeenCalled();
+    expect(textOf(r)).toContain("Those passwords don't match.");
+    await act(async () => byTestID(r, 'reset-confirm', 'onChangeText').props.onChangeText('Secret-12'));
+    await act(async () => byTestID(r, 'reset-submit').props.onPress());
+    expect(resetPassword).toHaveBeenCalledWith('ada', '7KQ2M-9XWZT-0B4RD-HN3VE', 'Secret-12');
+    await act(async () => byTestID(r, 'reset-signin').props.onPress());
+    expect(r.root.findAll((n) => n.props.testID === 'page-login').length).toBeGreaterThan(0);
+  });
+
+  it('a reset that changed the password but could not sign in still shows the new code', async () => {
+    const resetPassword = jest.fn(async () => {
+      useSocialStore.setState({ pendingRecoveryCode: 'NEXT0-NEXT0-NEXT0-NEXT0' });
+      throw new Error('Your password is changed, but signing in failed: offline');
+    });
+    act(() => useSocialStore.setState({ status: 'signedOut', resetPassword }));
+    act(() => useNavStore.setState({ route: 'feed', params: { auth: 'reset' } }));
+    const r = await render(<FriendsPage />);
+    await act(async () => byTestID(r, 'reset-username', 'onChangeText').props.onChangeText('ada'));
+    await act(async () => byTestID(r, 'reset-code', 'onChangeText').props.onChangeText('7KQ2M-9XWZT-0B4RD-HN3VE'));
+    await act(async () => byTestID(r, 'reset-password', 'onChangeText').props.onChangeText('Secret-12'));
+    await act(async () => byTestID(r, 'reset-confirm', 'onChangeText').props.onChangeText('Secret-12'));
+    await act(async () => byTestID(r, 'reset-submit').props.onPress());
+    expect(textOf(r)).toContain('Your password is changed, but signing in failed');
+    expect(textOf(r)).toContain('NEXT0-NEXT0-NEXT0-NEXT0');
+  });
+
+  it('on your own server, the reset screen points to admin_issue_recovery_code instead of email', async () => {
+    const app = { ...useAppStore.getState() };
+    act(() => {
+      useAppStore.setState({ settings: { ...DEFAULT_SETTINGS, friendsEnabled: true, supabaseUrl: 'https://x.supabase.co', supabaseKey: 'sb_publishable_x' } });
+      useSocialStore.setState({ status: 'signedOut' });
+      useNavStore.setState({ route: 'feed', params: { auth: 'reset' } });
+    });
+    try {
+      const r = await render(<FriendsPage />);
+      expect(textOf(r)).toContain('admin_issue_recovery_code');
+      expect(textOf(r)).not.toContain('support@larpless.app');
+    } finally {
+      act(() => useAppStore.setState(app, true));
+    }
+  });
+
+  it('shows a new recovery code until you say you saved it', async () => {
+    act(() => signedIn({ pendingRecoveryCode: '7KQ2M-9XWZT-0B4RD-HN3VE', recoveryCodeAt: Date.now() }));
+    const r = await render(<FriendsPage />);
+    expect(textOf(r)).toContain('Save your recovery code');
+    expect(textOf(r)).toContain('7KQ2M-9XWZT-0B4RD-HN3VE');
+    expect(textOf(r)).toContain('@ada');
+    await act(async () => byTestID(r, 'recovery-code-done').props.onPress());
+    expect(useSocialStore.getState().pendingRecoveryCode).toBeNull();
+    expect(textOf(r)).not.toContain('7KQ2M-9XWZT-0B4RD-HN3VE');
+    expect(r.root.findAll((n) => n.props.testID === 'recovery-missing')).toHaveLength(0);
+  });
+
+  it('offers a recovery code to an account that has none, and shows why making one failed', async () => {
+    const createRecoveryCode = jest
+      .fn<Promise<void>, []>()
+      .mockRejectedValueOnce(new Error("This Friends server doesn't have recovery codes yet."))
+      .mockImplementationOnce(async () => {
+        useSocialStore.setState({ pendingRecoveryCode: '7KQ2M-9XWZT-0B4RD-HN3VE', recoveryCodeAt: Date.now() });
+      });
+    act(() => signedIn({ recoveryCodeAt: null, createRecoveryCode }));
+    const r = await render(<FriendsPage />);
+    expect(textOf(r)).toContain('Make a recovery code.');
+    await act(async () => byTestID(r, 'recovery-make').props.onPress());
+    expect(textOf(r)).toContain("doesn't have recovery codes yet");
+    await act(async () => byTestID(r, 'recovery-make').props.onPress());
+    expect(textOf(r)).toContain('7KQ2M-9XWZT-0B4RD-HN3VE');
+  });
+
+  it('says nothing about recovery codes while it is unknown whether the account has one', async () => {
+    act(() => signedIn({ recoveryCodeAt: undefined }));
+    const r = await render(<FriendsPage />);
+    expect(r.root.findAll((n) => n.props.testID === 'recovery-missing' || n.props.testID === 'recovery-code-card')).toHaveLength(0);
+  });
+
   it('signs out from the friends header', async () => {
     const signOut = jest.fn(async () => {});
     act(() => signedIn({ signOut }));
@@ -254,6 +343,21 @@ describe('FriendsPage', () => {
     expect(t).toContain('Maths');
     expect(t).toContain('@grace');
     expect(t).toContain('Physics');
+  });
+
+  it('mounts the feed a page at a time, with Show more for the rest', async () => {
+    const feed = Array.from({ length: FEED_PAGE * 2 + 3 }, (_, i) => ({ ...friendPost, id: `p${i}` }));
+    act(() => signedIn({ feed, lists: { ...noLists, friends: [] } }));
+    const r = await render(<FriendsPage />);
+    const posts = () => r.root.findAll((n) => typeof n.props.testID === 'string' && /^post-p\d+$/.test(n.props.testID) && n.type === PostCard);
+    expect(posts()).toHaveLength(FEED_PAGE);
+    expect(textOf(r)).toContain(`Show ${FEED_PAGE} more`);
+    act(() => byTestID(r, 'feed-more').props.onPress());
+    expect(posts()).toHaveLength(FEED_PAGE * 2);
+    expect(textOf(r)).toContain('Show 3 more');
+    act(() => byTestID(r, 'feed-more').props.onPress());
+    expect(posts()).toHaveLength(feed.length);
+    expect(r.root.findAll((n) => n.props.testID === 'feed-more')).toHaveLength(0);
   });
 
   it('shows the empty state and incoming requests with Accept', async () => {

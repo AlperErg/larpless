@@ -50,7 +50,8 @@ function rows(r: ReactTestRenderer): ReactTestInstance[] {
 }
 
 function control(row: ReactTestInstance, id: string, prop: string): (...a: unknown[]) => void {
-  const hit = row.findAll((n) => n.props.testID === id && typeof n.props[prop] === 'function')[0];
+  const hits = row.findAll((n) => n.props.testID === id && typeof n.props[prop] === 'function');
+  const hit = hits[hits.length - 1];
   if (!hit) throw new Error(`no ${id} with ${prop}`);
   return hit.props[prop];
 }
@@ -137,7 +138,8 @@ describe('Modules page', () => {
     const r = render();
     await press(r, 'module-new');
     for (const cell of ['module-name', 'module-keywords']) {
-      const input = rows(r)[0].findAll((n) => n.props.testID === cell && typeof n.props.onChangeText === 'function')[0];
+      const inputs = rows(r)[0].findAll((n) => n.props.testID === cell && typeof n.props.onChangeText === 'function');
+      const input = inputs[inputs.length - 1];
       expect(input.props.multiline).toBe(true);
       expect(input.props.submitBehavior).toBe('blurAndSubmit');
     }
@@ -299,7 +301,7 @@ describe('Choosing which subjects are detected', () => {
     for (const name of CORE_SUBJECT_NAMES) expect(switches(name)).toHaveLength(0);
     expect(switches('Astronomy').length).toBeGreaterThan(0);
 
-    // Everything that can be turned off is off: the eight core subjects still count as on.
+    // Everything that can be turned off is off: the seven core subjects still count as on.
     const everything = LIBRARY_MODULES.map((m) => m.id);
     act(() => useAppStore.setState({ settings: { ...useAppStore.getState().settings, disabledSubjects: everything } }));
     expect(count(r)).toBe(`${CORE_SUBJECT_NAMES.length} of ${LIBRARY_MODULES.length} on`);

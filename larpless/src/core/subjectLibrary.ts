@@ -4,7 +4,7 @@
  * Keywords are classifier hints (topics, jargon, tools, course-code prefixes). Colours skip gray/red, which
  * mean "away"/"distracted". Pure data: no imports except types.
  *
- * Eight core subjects (CORE_SUBJECT_NAMES) are always on (#35). The rest can be turned off. A group's
+ * Seven core subjects (CORE_SUBJECT_NAMES) are always on (#35). The rest can be turned off. A group's
  * `general` subject is the catch-all for its area: when a more specific subject of that group is off, its
  * screens are labelled with the general one (rollUpSubject) instead of whichever other subject looks closest.
  */
@@ -31,7 +31,6 @@ export const CORE_SUBJECT_NAMES = [
   'Physics',
   'Maths',
   'Programming',
-  'History',
   'Literature',
   'Economics',
 ] as const;

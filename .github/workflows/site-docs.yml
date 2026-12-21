@@ -1,9 +1,9 @@
 # Rebuilds larpless.app when the documents it renders change. The website (AlperErg/larpless-site)
 # fetches GUIDE.md, PRIVACY.md and TERMS.md from this repository's main branch at build time, so a
-# change here only shows on the site after a new Netlify build.
+# change here only shows on the site after a new Cloudflare build.
 #
-# NETLIFY_BUILD_HOOK is a repository secret holding a build hook URL from Netlify
-# (Project configuration → Build & deploy → Build hooks, branch main).
+# CLOUDFLARE_DEPLOY_HOOK is a repository secret holding the deploy hook URL of the site's
+# Cloudflare project (Settings → Builds → Deploy hooks, branch main).
 name: Site docs
 
 on:
@@ -19,12 +19,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Trigger a Netlify build of larpless.app
+      - name: Trigger a Cloudflare build of larpless.app
         env:
-          HOOK: ${{ secrets.NETLIFY_BUILD_HOOK }}
+          HOOK: ${{ secrets.CLOUDFLARE_DEPLOY_HOOK }}
         run: |
           if [ -z "$HOOK" ]; then
-            echo "::error::NETLIFY_BUILD_HOOK isn't set, so larpless.app still shows the old documents."
+            echo "::error::CLOUDFLARE_DEPLOY_HOOK isn't set, so larpless.app still shows the old documents."
             exit 1
           fi
           curl -fsS -X POST -d '{}' "$HOOK"

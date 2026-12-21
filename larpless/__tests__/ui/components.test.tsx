@@ -185,4 +185,25 @@ describe('UI primitives', () => {
     expect(textOf(r)).toContain('Hidden body');
     act(() => r.unmount());
   });
+
+  it('course name and keywords wrap; Return commits without a newline (#95)', () => {
+    const onChange = jest.fn();
+    const onCommit = jest.fn();
+    const r = render(
+      <EditableTable rows={draftsFromModules(fixtureModules)} onChange={onChange} onCommit={onCommit} />,
+    );
+    const field = (id: string) => r.root.findAll((n) => n.props.testID === id && n.props.multiline != null)[0];
+    for (const id of ['module-name', 'module-keywords']) {
+      const input = field(id);
+      expect(input.props.multiline).toBe(true);
+      expect(input.props.blurOnSubmit).toBe(true);
+      expect(input.props.scrollEnabled).toBe(false);
+      expect(input.props.submitBehavior).toBe('blurAndSubmit');
+    }
+    act(() => field('module-keywords').props.onChangeText('mitosis,\nmeiosis'));
+    expect(onChange.mock.calls[0][0][0].keywordsText).toBe('mitosis, meiosis');
+    act(() => field('module-keywords').props.onSubmitEditing());
+    expect(onCommit).toHaveBeenCalled();
+    act(() => r.unmount());
+  });
 });

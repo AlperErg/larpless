@@ -1,14 +1,24 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { StyleSheet, Text as RNText, View } from 'react-native';
-import type { StyleProp, ViewStyle } from 'react-native';
+import type { StyleProp, TextInput, TextStyle, ViewStyle } from 'react-native';
+import { IS_WINDOWS } from '../platform';
 import { colors, fonts, radius, space, themed } from '../theme';
 import type { ModuleDraft } from '../lib/modules';
 import { blankDraft, nextTagColor } from '../lib/modules';
 import { Icon } from './Icon';
 import type { IconName } from './Icon';
-import { MacPressable, MacTextInput, MacView, handledKeys } from './mac';
-import type { MacTextInputProps } from './mac';
+import { handledKeys, MacPressable, MacTextInput, MacView } from './mac';
+import type { MacKeyEvent } from './mac';
 import { Tag } from './Tag';
+
+/** Flattens pasted line breaks so names and comma-separated keywords stay single-line values. */
+function withoutBreaks(text: string, joiner: ' ' | ', ' = ' '): string {
+  return joiner === ', '
+    ? text.replace(/,?\s*[\r\n]+\s*/g, ', ')
+    : text.replace(/\s*[\r\n]+\s*/g, ' ');
+}
+
+const COMMIT_KEYS = handledKeys([{ key: 'Enter' }]);
 
 export interface EditableTableProps {
   rows: ModuleDraft[];
@@ -55,20 +65,6 @@ export function EditableTable({ rows, onChange, onCommit, testID, style }: Edita
   );
 }
 
-/**
- * Cells wrap so long names and keyword lists stay visible and the row grows (#95). Return still
- * finishes editing instead of adding a line: it submits (and on macOS blurs), which commits.
- */
-const WRAPPING: Partial<MacTextInputProps> = {
-  multiline: true,
-  scrollEnabled: false,
-  submitBehavior: 'blurAndSubmit',
-  submitKeyEvents: handledKeys([{ key: 'Enter' }]),
-};
-
-/** A pasted line break would end up inside a name or keyword, so it becomes a space or a comma. */
-const oneLine = (text: string, joiner: string) => text.replace(/\s*[\r\n]+\s*/g, joiner);
-
 function HeaderCell({ icon, label, style, last }: { icon: IconName; label: string; style: StyleProp<ViewStyle>; last?: boolean }) {
   return (
     <View style={[styles.cell, styles.headerCell, last ? null : styles.cellDivider, style]}>
@@ -101,17 +97,13 @@ function Row({
       onMouseLeave={() => setHover(false)}
       style={[styles.row, hover ? styles.rowHover : null]}>
       <View style={[styles.cell, styles.cellDivider, styles.colName, styles.topCell]}>
-        <MacTextInput
+        <CellInput
           testID="module-name"
-          {...WRAPPING}
           value={row.name}
-          onChangeText={(v) => onName(oneLine(v, ' '))}
+          onChangeText={onName}
           onBlur={onBlur}
-          onSubmitEditing={onBlur}
           placeholder="Untitled"
-          placeholderTextColor={colors.faint}
-          enableFocusRing={false}
-          style={[styles.input, styles.inputName]}
+          style={[styles.input, styles.inputName, styles.flex]}
         />
       </View>
       <MacPressable
@@ -125,16 +117,13 @@ function Row({
         <Tag label={row.color} color={row.color} />
       </MacPressable>
       <View style={[styles.cell, styles.colKeywords, styles.keywordsCell]}>
-        <MacTextInput
+        <CellInput
           testID="module-keywords"
-          {...WRAPPING}
           value={row.keywordsText}
-          onChangeText={(v) => onKeywords(oneLine(v, ', '))}
+          onChangeText={onKeywords}
           onBlur={onBlur}
-          onSubmitEditing={onBlur}
+          lineBreakJoiner=", "
           placeholder="cell, mitosis, BIO101"
-          placeholderTextColor={colors.faint}
-          enableFocusRing={false}
           style={[styles.input, styles.flex]}
         />
         <MacPressable
@@ -149,6 +138,55 @@ function Row({
         </MacPressable>
       </View>
     </MacView>
+  );
+}
+
+/** Wraps to the column width and grows the row; Return still commits (no newline). */
+function CellInput({
+  testID,
+  value,
+  onChangeText,
+  onBlur,
+  lineBreakJoiner = ' ',
+  placeholder,
+  style,
+}: {
+  testID: string;
+  value: string;
+  onChangeText: (v: string) => void;
+  onBlur?: () => void;
+  lineBreakJoiner?: ' ' | ', ';
+  placeholder: string;
+  style: StyleProp<TextStyle>;
+}) {
+  const ref = useRef<TextInput>(null);
+  const commit = () => {
+    ref.current?.blur();
+    onBlur?.();
+  };
+  const onKeyDown = (e: MacKeyEvent) => {
+    if (e.nativeEvent.key === 'Enter') commit();
+  };
+  return (
+    <MacTextInput
+      ref={ref}
+      testID={testID}
+      value={value}
+      onChangeText={(text) => onChangeText(withoutBreaks(text, lineBreakJoiner))}
+      onBlur={onBlur}
+      onSubmitEditing={commit}
+      onKeyDown={onKeyDown}
+      keyDownEvents={COMMIT_KEYS}
+      submitKeyEvents={IS_WINDOWS ? COMMIT_KEYS : undefined}
+      multiline
+      blurOnSubmit
+      submitBehavior="blurAndSubmit"
+      scrollEnabled={false}
+      placeholder={placeholder}
+      placeholderTextColor={colors.faint}
+      enableFocusRing={false}
+      style={style}
+    />
   );
 }
 

@@ -111,6 +111,255 @@ $$;
 
 revoke execute on function public.check_rate(text, integer, integer) from public, anon, authenticated;
 
+-- Account recovery -----------------------------------------------------------
+-- Accounts have no real email, so a forgotten password is reset with a recovery code instead. The app
+-- shows each code once; the table keeps only its SHA-256. A code is 20 random base-32 characters
+-- (100 bits), far beyond guessing, so a fast hash is enough.
+--
+-- The new password never reaches this schema, so it meets exactly the rules sign-up and Change password
+-- meet (the project's Auth policy): redeem_recovery_code() checks the code, signs every device out and
+-- gives the app a one-time random password; the app signs in with it, sets the new password through
+-- Supabase Auth (auth.updateUser) and then makes the next code with create_recovery_code(), so each code
+-- works once. Until then the old code keeps working, so a reset cut short (Auth refuses the password,
+-- the app quits) can simply be tried again.
+--
+-- For someone who has no code (accounts made before codes existed), the administrator can make one
+-- in the SQL editor and pass it on privately:
+--   select public.admin_issue_recovery_code('their_username');
+
+create extension if not exists pgcrypto with schema extensions;
+
+create table if not exists public.recovery_codes (
+  user_id uuid primary key references public.profiles (id) on delete cascade,
+  code_hash bytea not null,
+  created_at timestamptz not null default now()
+);
+
+-- SHA-256 of the user id and the code's first group (5 characters, 25 bits): the cheap first check that
+-- decides which limit a reset attempt counts against (redeem_recovery_code). Null for a code made
+-- before this column existed, which then always counts against the owner's limit.
+alter table public.recovery_codes add column if not exists prefix_hash bytea;
+
+-- RLS with no policies: nobody reads the hashes through the API, only the functions below.
+alter table public.recovery_codes enable row level security;
+revoke all on public.recovery_codes from anon, authenticated;
+
+-- Reset attempts, keyed by a SHA-256 of the username tried rather than by account, so a username with no
+-- account behind it counts exactly like one that has one. Kept a day.
+create table if not exists public.recovery_attempts (
+  name_hash bytea not null,
+  kind text not null,
+  at timestamptz not null default now()
+);
+
+create index if not exists recovery_attempts_name_kind_at_idx on public.recovery_attempts (name_hash, kind, at);
+create index if not exists recovery_attempts_at_idx on public.recovery_attempts (at);
+
+alter table public.recovery_attempts enable row level security;
+revoke all on public.recovery_attempts from anon, authenticated;
+
+-- Earlier drafts of this schema: the reset that took the new password itself (and so held it to a copy
+-- of the Auth rules), and the per-account limit it used.
+drop function if exists public.reset_password_with_code(text, text, text);
+drop function if exists public.password_acceptable(text);
+drop function if exists public.check_rate_for(uuid, text, integer, integer);
+
+-- Upper case, without spaces or dashes, with the letters people confuse with digits read as those digits
+-- (codes use Crockford's base 32, which has no I, L, O or U).
+create or replace function public.normalize_recovery_code(p_code text)
+returns text
+language sql
+immutable
+set search_path = ''
+as $$
+  select regexp_replace(translate(upper(coalesce(p_code, '')), 'OIL', '011'), '[^0-9A-Z]', '', 'g');
+$$;
+
+revoke execute on function public.normalize_recovery_code(text) from public, anon, authenticated;
+
+-- The first check of a normalized code: its first group, tied to the account.
+create or replace function public.recovery_code_prefix_hash(p_user uuid, p_code text)
+returns bytea
+language sql
+immutable
+set search_path = ''
+as $$
+  select sha256(convert_to(p_user::text || ':' || substr(p_code, 1, 5), 'UTF8'));
+$$;
+
+revoke execute on function public.recovery_code_prefix_hash(uuid, text) from public, anon, authenticated;
+
+-- Replaces p_user's code with a new one and returns it, formatted XXXXX-XXXXX-XXXXX-XXXXX.
+-- Never callable through the API: it takes any user id.
+create or replace function public.new_recovery_code(p_user uuid)
+returns text
+language plpgsql
+volatile
+security definer
+set search_path = ''
+as $$
+declare
+  alphabet constant text := '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+  bytes bytea := extensions.gen_random_bytes(20);
+  code text := '';
+begin
+  -- 256 is a multiple of 32, so each byte picks a character without bias.
+  for i in 0..19 loop
+    code := code || substr(alphabet, get_byte(bytes, i) % 32 + 1, 1);
+  end loop;
+  insert into public.recovery_codes (user_id, code_hash, prefix_hash)
+    values (p_user, sha256(convert_to(code, 'UTF8')), public.recovery_code_prefix_hash(p_user, code))
+    on conflict (user_id) do update
+      set code_hash = excluded.code_hash, prefix_hash = excluded.prefix_hash, created_at = now();
+  return substr(code, 1, 5) || '-' || substr(code, 6, 5) || '-' || substr(code, 11, 5) || '-' || substr(code, 16, 5);
+end;
+$$;
+
+revoke execute on function public.new_recovery_code(uuid) from public, anon, authenticated;
+
+-- Settings > Account > Recovery code, the code shown after sign-up, and the last step of a reset: makes the
+-- caller a new code.
+create or replace function public.create_recovery_code()
+returns text
+language plpgsql
+volatile
+security definer
+set search_path = ''
+as $$
+begin
+  if auth.uid() is null then
+    raise exception 'not signed in' using errcode = '42501';
+  end if;
+  perform public.check_rate('recovery_code', 10, 20);
+  return public.new_recovery_code(auth.uid());
+end;
+$$;
+
+revoke execute on function public.create_recovery_code() from public, anon;
+grant execute on function public.create_recovery_code() to authenticated;
+
+-- When the caller's current code was made, or null if they have none (the app then offers to make one).
+create or replace function public.recovery_code_created_at()
+returns timestamptz
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select r.created_at from public.recovery_codes r where r.user_id = auth.uid();
+$$;
+
+revoke execute on function public.recovery_code_created_at() from public, anon;
+grant execute on function public.recovery_code_created_at() to authenticated;
+
+-- Counts one reset attempt against a username (hashed) and raises rate_limit:recovery past the caps.
+create or replace function public.check_recovery_rate(p_name_hash bytea, p_kind text, p_per_hour integer, p_per_day integer)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  last_hour integer;
+  last_day integer;
+begin
+  -- As check_rate: one request per username and kind at a time, so parallel ones can't share a count.
+  perform pg_advisory_xact_lock(hashtextextended(encode(p_name_hash, 'hex') || ':' || p_kind, 0));
+  -- Rows aren't tied to an account, so old ones are dropped here rather than with the account.
+  delete from public.recovery_attempts a where a.at < now() - interval '1 day';
+  select count(*) filter (where a.at > now() - interval '1 hour'), count(*)
+    into last_hour, last_day
+    from public.recovery_attempts a
+    where a.name_hash = p_name_hash and a.kind = p_kind;
+  if last_hour >= p_per_hour or last_day >= p_per_day then
+    raise exception 'rate_limit:recovery' using errcode = 'P0001';
+  end if;
+  insert into public.recovery_attempts (name_hash, kind) values (p_name_hash, p_kind);
+end;
+$$;
+
+revoke execute on function public.check_recovery_rate(bytea, text, integer, integer) from public, anon, authenticated;
+
+-- Forgot password, step one: signed-out callers send the username and the code. Returns a one-time random
+-- password to sign in with (the app then sets the real one through Auth), or null when the username or
+-- code is wrong, the same answer for both.
+--
+-- Two limits per username, so a stranger can't use up the owner's tries and the answers don't show which
+-- usernames exist: an attempt whose first group of five doesn't match (or whose username has no account
+-- or no code) counts as a miss, 20 an hour and 100 a day; only one whose first group matches, which in
+-- practice means the owner, counts against the strict limit of 10 an hour and 30 a day. Finding a first
+-- group by trying them all would take centuries at 100 misses a day. Wrong codes return instead of
+-- raising, so the attempt stays counted.
+create or replace function public.redeem_recovery_code(p_username text, p_code text)
+returns text
+language plpgsql
+volatile
+security definer
+set search_path = ''
+as $$
+declare
+  wanted text := lower(ltrim(trim(p_username), '@'));
+  name_hash bytea := sha256(convert_to('recovery:' || wanted, 'UTF8'));
+  code text := public.normalize_recovery_code(p_code);
+  target uuid;
+  stored public.recovery_codes%rowtype;
+  one_time text;
+begin
+  -- No account can have such a name, and everyone can tell, so there's nothing to count.
+  if wanted !~ '^[a-z0-9_]{3,20}$' then
+    return null;
+  end if;
+  select p.id into target from public.profiles p where p.username = wanted;
+  if target is not null then
+    select r.* into stored from public.recovery_codes r where r.user_id = target for update;
+  end if;
+  if stored.user_id is null
+    or char_length(code) <> 20
+    or (stored.prefix_hash is not null and stored.prefix_hash <> public.recovery_code_prefix_hash(target, code)) then
+    perform public.check_recovery_rate(name_hash, 'miss', 20, 100);
+    return null;
+  end if;
+  perform public.check_recovery_rate(name_hash, 'attempt', 10, 30);
+  if stored.code_hash <> sha256(convert_to(code, 'UTF8')) then
+    return null;
+  end if;
+  -- 40 random characters. Supabase Auth stores bcrypt hashes in this column; cost 10 is what it uses itself.
+  one_time := encode(extensions.gen_random_bytes(30), 'base64');
+  update auth.users
+    set encrypted_password = extensions.crypt(one_time, extensions.gen_salt('bf', 10)), updated_at = now()
+    where id = target;
+  -- Every device signs in again. (Access tokens already issued last until they expire, an hour at most.)
+  delete from auth.refresh_tokens where user_id = target::text;
+  delete from auth.sessions where user_id = target;
+  return one_time;
+end;
+$$;
+
+revoke execute on function public.redeem_recovery_code(text, text) from public;
+grant execute on function public.redeem_recovery_code(text, text) to anon, authenticated;
+
+-- Administrator only (SQL editor): a code for someone who lost their password and never made one.
+-- Make sure the request really comes from the account's owner before passing the code on.
+create or replace function public.admin_issue_recovery_code(p_username text)
+returns text
+language plpgsql
+volatile
+security definer
+set search_path = ''
+as $$
+declare
+  target uuid;
+begin
+  select p.id into target from public.profiles p where p.username = lower(ltrim(trim(p_username), '@'));
+  if target is null then
+    raise exception 'no account with the username %', p_username;
+  end if;
+  return public.new_recovery_code(target);
+end;
+$$;
+
+revoke execute on function public.admin_issue_recovery_code(text) from public, anon, authenticated;
+
 -- Friendships ----------------------------------------------------------------
 
 create table if not exists public.friendships (
@@ -344,4 +593,4 @@ create policy "delete your own posts" on public.posts
 -- Hardening ------------------------------------------------------------------
 -- Supabase grants every table to anon too. Signed-out callers never need these, so take the grants
 -- away and RLS isn't the only wall if a policy is ever loosened by mistake.
-revoke all on public.profiles, public.friendships, public.posts from anon;
+revoke all on public.profiles, public.friendships, public.posts, public.recovery_codes from anon;

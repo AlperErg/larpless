@@ -16,19 +16,24 @@ export interface BreakdownBarProps {
   height?: number;
   /** Legend only (no bar). */
   hideBar?: boolean;
+  /**
+   * Spring the segment widths in (default). Off for bars repeated down a list: each animated segment is driven
+   * from JS, so dozens of rows springing at once stall the page as it opens.
+   */
+  animate?: boolean;
   testID?: string;
   style?: StyleProp<ViewStyle>;
 }
 
 /** Horizontal stacked bar of tag-coloured segments; widths spring when the data changes. */
-export function BreakdownBar({ entries, legend, legendTime, height = 10, hideBar, testID, style }: BreakdownBarProps) {
+export function BreakdownBar({ entries, legend, legendTime, height = 10, hideBar, animate = true, testID, style }: BreakdownBarProps) {
   const visible = entries.filter((e) => e.pct > 0);
   return (
     <View testID={testID} style={style}>
       {hideBar ? null : (
         <View style={[styles.track, { height, borderRadius: Math.min(4, height / 2) }]}>
           {visible.map((e, i) => (
-            <Segment key={e.key} entry={e} last={i === visible.length - 1} />
+            <Segment key={e.key} entry={e} last={i === visible.length - 1} animate={ANIMATE && animate} />
           ))}
         </View>
       )}
@@ -48,10 +53,10 @@ export function BreakdownBar({ entries, legend, legendTime, height = 10, hideBar
   );
 }
 
-function Segment({ entry, last }: { entry: BreakdownEntry; last: boolean }) {
+function Segment({ entry, last, animate }: { entry: BreakdownEntry; last: boolean; animate: boolean }) {
   const w = useRef(new Animated.Value(0)).current;
   useEffect(() => {
-    if (!ANIMATE) return undefined;
+    if (!animate) return undefined;
     Animated.spring(w, {
       toValue: entry.pct,
       useNativeDriver: false,
@@ -59,12 +64,13 @@ function Segment({ entry, last }: { entry: BreakdownEntry; last: boolean }) {
       tension: 60,
     }).start();
     return () => w.stopAnimation();
-  }, [entry.pct, w]);
-  const width = ANIMATE
+  }, [entry.pct, w, animate]);
+  const width = animate
     ? w.interpolate({ inputRange: [0, 100], outputRange: ['0%', '100%'], extrapolate: 'clamp' })
     : (`${Math.min(100, Math.max(0, entry.pct))}%` as const);
+  const Box = animate ? MotionView : View;
   return (
-    <MotionView
+    <Box
       testID={`segment-${entry.key}`}
       style={[
         styles.segment,

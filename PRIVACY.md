@@ -1,6 +1,6 @@
 # LarpLess Privacy Policy
 
-**Last updated: 29 November 2026**
+**Last updated: 18 December 2026**
 
 LarpLess is a study tracker for Mac and Windows. It looks at your screen and webcam to tell when you're studying, and it's built so that what it sees stays on your computer. This policy explains what LarpLess handles, where it goes, and what you can do about it. LarpLess is open source, so you can check every claim here in the code.
 
@@ -75,10 +75,10 @@ Friends lets you post a finished session's stats for your friends to see. It's o
 
 | Data | What it is | Who can see it |
 | --- | --- | --- |
-| **Account** | Your username; a placeholder email address made from it (`username@larpless.local`, which can't receive mail); your password, stored only as a one-way hash, so nobody can read it, me included; when you created the account and last signed in | Me, as administrator. Your username is visible to your friends and to anyone you've sent a friend request to or had one from. Anyone else can find your account only by typing your exact username. |
+| **Account** | Your username; a placeholder email address made from it (`username@larpless.local`, which can't receive mail); your password, stored only as a one-way hash, so nobody can read it, me included; a one-way hash of your recovery code, and when it was made; when you created the account and last signed in | Me, as administrator. Your username is visible to your friends and to anyone you've sent a friend request to or had one from. Anyone else can find your account only by typing your exact username. |
 | **Sign-in sessions** | For each device you're signed in on: its IP address, its user agent (a short description of the app and operating system) and when you signed in | Me, as administrator |
 | **Friend requests and friendships** | Who sent a request to whom, whether it was accepted, and when | You and the other person |
-| **Limit records** | When you sent a friend request, looked up a username or posted, used to enforce limits against spam | Nobody; only the server's limit checks read them |
+| **Limit records** | When you sent a friend request, looked up a username, posted or made a recovery code, and when someone tried a recovery code with your username (kept under a one-way hash of the username, not linked to your account), used to enforce limits against spam and guessing; all kept for a day | Nobody; only the server's limit checks read them |
 | **Posts** | Only sessions you choose to post: when the session started, the time you studied, your focus score, Pomodoros, streak, the subject breakdown (subject names, including the names of your own courses, with the time and share for each, and the time you were distracted), the caption you write (up to 280 characters), the app's ID for the session (made from its start time), which stops it being posted twice, and when you posted | You and your accepted friends |
 
 Posts never include your session timeline, screenshots, images, window titles, app names, or anything else from your screen or camera. A caption is free text, so don't write anything in it you wouldn't want your friends to read.
@@ -110,11 +110,11 @@ I don't share the data with anyone else, unless the law requires it.
 - **Limit records:** 1 day.
 - **Technical logs:** 1 day. Logs of sign-in events: 1 hour.
 
-When you delete your account (**Settings → Account → Delete account**), your account, profile, friendships, posts, limit records and sign-in sessions are deleted from the server straight away. If I ever shut the Friends service down, I'll delete its data.
+When you delete your account (**Settings → Account → Delete account**), your account, profile, recovery code, friendships, posts, limit records and sign-in sessions are deleted from the server straight away. Records of recovery-code tries, which aren't linked to your account, are deleted within a day. If I ever shut the Friends service down, I'll delete its data.
 
 ### Security
 
-All connections to the server use HTTPS. The database's access rules let only you and your friends read your posts, and stop anyone else from changing your account or posts. Passwords are stored as hashes, and your sign-in token on your computer is kept in the Keychain, or encrypted for your Windows user account. No system is perfectly secure. If a breach affects your data, I'll notify the authorities and the people affected, as the law requires.
+All connections to the server use HTTPS. The database's access rules let only you and your friends read your posts, and stop anyone else from changing your account or posts. Passwords and recovery codes are stored as hashes, and your sign-in token on your computer is kept in the Keychain, or encrypted for your Windows user account. No system is perfectly secure. If a breach affects your data, I'll notify the authorities and the people affected, as the law requires.
 
 ### Age
 
@@ -122,14 +122,14 @@ You must be **16 or older** to create a Friends account. If I learn that someone
 
 ## 3. The website and update checks
 
-The LarpLess website is hosted by Netlify, which processes your IP address and request details to deliver the page and protect it from abuse. The same goes for the update list the Mac app downloads from the website (see [Updates](#updates)). The website's fonts are served from its own domain, so no font service sees your visit. The website sets no cookies and has no forms. It counts visits with Umami, a cookieless analytics service: when you load a page or click certain links, the page URL, referrer, browser, operating system, screen size, language and approximate country are sent to Umami through the website's own domain. Umami doesn't store your IP address or follow you across sites, and the website can't identify you from it. Update checks don't load the page, so they don't reach Umami. Netlify's and Umami's privacy policies apply.
+The LarpLess website is hosted by Cloudflare, which processes your IP address and request details to deliver the page and protect it from abuse. The same goes for the update list the Mac app downloads from the website (see [Updates](#updates)). The website's fonts are served from its own domain, so no font service sees your visit. The website sets no cookies and has no forms. It counts visits with Umami, a cookieless analytics service: when you load a page or click certain links, the page URL, referrer, browser, operating system, screen size, language and approximate country are sent to Umami through the website's own domain. Umami doesn't store your IP address or follow you across sites, and the website can't identify you from it. Update checks don't load the page, so they don't reach Umami. Cloudflare's and Umami's privacy policies apply.
 
 | Purpose | Data | Legal basis |
 | --- | --- | --- |
 | Serving the website and the update list, and protecting them from abuse | IP address, request details (page or file, time, User-Agent) | My legitimate interest in a working, secure website and in getting fixes, including security fixes, to people who use LarpLess (KVKK Art. 5(2)(f); GDPR Art. 6(1)(f)) |
 | Counting visits to the website | The Umami data above | My legitimate interest in knowing how the website is used (KVKK Art. 5(2)(f); GDPR Art. 6(1)(f)) |
 
-Netlify handles these requests for me as a data processor under its Data Processing Agreement, which includes the European Commission's Standard Contractual Clauses. Netlify is based in the United States, so the data is transferred outside Turkey and the EU. I don't have access to Netlify's request logs, and I don't combine them with anything else; Netlify keeps them as described in its privacy statement. GitHub, which serves the app downloads, is a separate company responsible for its own handling of the request, under its own privacy statement; it is also based in the United States. You can object to the update checks at any time by turning automatic checks off (see [Updates](#updates)).
+Cloudflare handles these requests for me as a data processor under its Data Processing Addendum, which includes the European Commission's Standard Contractual Clauses. Cloudflare is based in the United States, so the data is transferred outside Turkey and the EU. I don't have access to Cloudflare's request logs, and I don't combine them with anything else; Cloudflare keeps them as described in its privacy policy. GitHub, which serves the app downloads, is a separate company responsible for its own handling of the request, under its own privacy statement; it is also based in the United States. You can object to the update checks at any time by turning automatic checks off (see [Updates](#updates)).
 
 ## 4. Your rights
 

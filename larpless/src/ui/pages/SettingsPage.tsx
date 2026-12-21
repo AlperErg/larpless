@@ -15,10 +15,12 @@ import { useSessionStore } from '../../store/sessionStore';
 import { normalizeSupabaseProjectUrl } from '../../social/supabase';
 import { useSocialStore } from '../../store/socialStore';
 import { Button, CodeBlock, MacPressable, ModelDownload, PomodoroPicker, ScreenModelDownload, Segmented, Switch, Text } from '../components';
+import { RecoveryCodeCard } from '../components/RecoveryCodeCard';
 import { TextField } from '../components/TextField';
 import { Page } from '../layout/Page';
 import { isLive } from '../lib/actions';
 import { errorText } from '../lib/social';
+import { formatLongDate } from '../lib/format';
 import { APP_VERSION, GUIDE_URL, openFeedback, openLink, PRIVACY_URL, TERMS_URL } from '../lib/links';
 import { APPEARANCE_OPTIONS, CLASSIFIER_OPTIONS, POWER_OPTIONS, SOUNDS, SOUND_ICON, SOUND_LABEL, STRICTNESS_OPTIONS } from '../lib/labels';
 import { ollamaLine } from '../layout/Sidebar';
@@ -444,6 +446,8 @@ function AccountSection() {
               }}
             />
           </Row>
+          <ChangePasswordRow />
+          <RecoveryCodeRow />
           <DeleteAccountRow />
         </>
       ) : (
@@ -455,6 +459,140 @@ function AccountSection() {
         </Row>
       )}
     </>
+  );
+}
+
+function ChangePasswordRow() {
+  const changePassword = useSocialStore((s) => s.changePassword);
+  const [open, setOpen] = useState(false);
+  const [password, setPassword] = useState('');
+  const [confirm, setConfirm] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [done, setDone] = useState(false);
+
+  const close = () => {
+    setOpen(false);
+    setPassword('');
+    setConfirm('');
+    setError(null);
+  };
+
+  const save = () => {
+    if (busy) return;
+    if (password !== confirm) {
+      setError("Those passwords don't match.");
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    changePassword(password)
+      .then(() => {
+        close();
+        setDone(true);
+      })
+      .catch((e: unknown) => setError(errorText(e)))
+      .finally(() => setBusy(false));
+  };
+
+  return (
+    <Row label="Password" hint="Changing it signs out your other devices.">
+      {open ? (
+        <>
+          <TextField
+            testID="settings-new-password"
+            value={password}
+            onChangeText={setPassword}
+            placeholder="New password"
+            secureTextEntry
+            onSubmitEditing={save}
+            style={styles.input}
+          />
+          <TextField
+            testID="settings-confirm-password"
+            value={confirm}
+            onChangeText={setConfirm}
+            placeholder="Type it again"
+            secureTextEntry
+            onSubmitEditing={save}
+            style={[styles.input, styles.gapTop]}
+          />
+          <Text variant="small" style={styles.gapTop}>
+            8 or more characters, with a lowercase and an uppercase letter, a digit and a symbol.
+          </Text>
+          <View style={[styles.inline, styles.gapTop]}>
+            <Button testID="settings-password-save" title={busy ? 'Saving…' : 'Save password'} variant="primary" disabled={busy} onPress={save} />
+            <Button testID="settings-password-cancel" title="Cancel" variant="ghost" disabled={busy} onPress={close} style={styles.gapLeft} />
+          </View>
+        </>
+      ) : (
+        <Button
+          testID="settings-change-password"
+          title="Change password…"
+          variant="secondary"
+          onPress={() => {
+            setDone(false);
+            setOpen(true);
+          }}
+        />
+      )}
+      {error ? (
+        <Text testID="settings-password-error" variant="small" color={tag.red.text}>
+          {error}
+        </Text>
+      ) : null}
+      {done ? (
+        <Text testID="settings-password-done" variant="small">
+          Password changed.
+        </Text>
+      ) : null}
+    </Row>
+  );
+}
+
+/** The account's recovery code: when it was made, and a button for a new one (shown once, below). */
+function RecoveryCodeRow() {
+  const at = useSocialStore((s) => s.recoveryCodeAt);
+  const pending = useSocialStore((s) => s.pendingRecoveryCode);
+  const createRecoveryCode = useSocialStore((s) => s.createRecoveryCode);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const make = () => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    createRecoveryCode()
+      .catch((e: unknown) => setError(errorText(e)))
+      .finally(() => setBusy(false));
+  };
+
+  const hint =
+    at === null
+      ? "You don't have one yet. If you forget your password, a recovery code is the only way back in."
+      : at === undefined
+        ? 'If you forget your password, your recovery code is the only way back in.'
+        : `Made ${formatLongDate(at)}. Making a new one stops this one working.`;
+
+  return (
+    <Row label="Recovery code" hint={hint}>
+      {pending ? (
+        <RecoveryCodeCard style={styles.codeCard} />
+      ) : (
+        <Button
+          testID="settings-recovery-code"
+          title={busy ? 'Making…' : at ? 'Make a new code' : 'Make a recovery code'}
+          variant="secondary"
+          disabled={busy}
+          onPress={make}
+        />
+      )}
+      {error ? (
+        <Text testID="settings-recovery-error" variant="small" color={tag.red.text}>
+          {error}
+        </Text>
+      ) : null}
+    </Row>
   );
 }
 
@@ -567,6 +705,8 @@ const styles = themed(() => StyleSheet.create({
   volStep: { width: 14, height: 14, borderRadius: 2, marginRight: 3 },
   volPct: { marginLeft: space.sm, width: 36 },
   gapLeft: { marginLeft: space.md },
+  gapTop: { marginTop: space.sm },
+  codeCard: { alignSelf: 'stretch', maxWidth: 420 },
   code: { alignSelf: 'stretch', maxWidth: 420, marginTop: space.xs },
   screenModel: { alignSelf: 'stretch', maxWidth: 420, marginTop: space.sm },
   ocrHint: { maxWidth: 420, marginTop: space.sm },

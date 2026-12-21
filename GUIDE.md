@@ -123,7 +123,7 @@ Many apps and sites are labelled without a screenshot. For example, Instagram, T
 The **Subjects** page (**Modules** in the sidebar) lists everything LarpLess recognises: sciences, maths, computing, engineering, humanities, social sciences and business, health and medicine, and arts and design. You don't have to set anything up. LarpLess labels your time with whichever subject you study.
 
 - **Turning subjects off.** Click a subject to turn it off, so LarpLess never labels your time with it. **Turn all on** brings them all back.
-- **Core subjects.** Biology, Chemistry, Physics, Maths, Programming, History, Literature and Economics are core subjects, drawn with an outline. They're always on.
+- **Core subjects.** Biology, Chemistry, Physics, Maths, Programming, Literature and Economics are core subjects, drawn with an outline. They're always on.
 - **Maths and computing.** If you turn off a maths or computing subject, time spent on it counts as **Maths** or **Programming**, so it doesn't land in an unrelated subject.
 
 ## Add your own courses
@@ -169,13 +169,15 @@ A few more tips:
 Friends is **off by default**, and while it's off nothing leaves your computer. Turned on, you can share the stats of finished sessions and see your friends' sessions.
 
 1. Open **Friends** and choose **Turn on Friends**, or switch it on in **Settings → Friends**.
-2. **Create an account** with a username (3–20 letters, numbers or underscores) and a password. You need to be 16 or older.
+2. **Create an account** with a username (3–20 letters, numbers or underscores) and a password. You need to be 16 or older. LarpLess then shows your **recovery code**: save it somewhere safe, like a password manager.
 3. **Add a friend:** on the **Friends** tab, type their exact username and **Send request**. Requests from others show up there to **Accept** or **Decline**.
 4. **Share a session:** on its summary, add an optional caption and press **Post to friends**. Posts show up in your friends' **Feed**.
 
 A post carries your focus time, focus score, subject breakdown and streak. Never screenshots, window titles or app names.
 
 - **Your own server.** You can run Friends on a Supabase project of your own instead: **Settings → Friends → Use your own server**.
+- **Forgot your password?** Accounts have no email, so on the sign-in screen choose **Use a recovery code**, and enter your username, your recovery code and a new password. Your other devices are signed out, and you get a new code: each one works once. If you lost the code too, email support@larpless.app with your username (never in a public issue).
+- **Password and recovery code.** Change your password, or make a new recovery code (the old one stops working), in **Settings → Account**. Accounts made before recovery codes existed are offered one on the Friends page.
 - **Leaving.** Sign out or delete your account in **Settings → Account**. Deleting your account removes your username, friends and posts. Your history on your computer stays.
 
 ## Settings
