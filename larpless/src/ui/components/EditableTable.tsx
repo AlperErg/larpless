@@ -1,13 +1,22 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { StyleSheet, Text as RNText, View } from 'react-native';
-import type { StyleProp, ViewStyle } from 'react-native';
+import type { StyleProp, TextInput, TextStyle, ViewStyle } from 'react-native';
+import { IS_WINDOWS } from '../platform';
 import { colors, fonts, radius, space, themed } from '../theme';
 import type { ModuleDraft } from '../lib/modules';
 import { blankDraft, nextTagColor } from '../lib/modules';
 import { Icon } from './Icon';
 import type { IconName } from './Icon';
-import { MacPressable, MacTextInput, MacView } from './mac';
+import { handledKeys, MacPressable, MacTextInput, MacView } from './mac';
+import type { MacKeyEvent } from './mac';
 import { Tag } from './Tag';
+
+/** Comma-separated keywords stay one value; Return must not insert a line break. */
+function withoutBreaks(text: string): string {
+  return text.replace(/[\r\n]+/g, ' ');
+}
+
+const COMMIT_KEYS = handledKeys([{ key: 'Enter' }]);
 
 export interface EditableTableProps {
   rows: ModuleDraft[];
@@ -86,15 +95,13 @@ function Row({
       onMouseLeave={() => setHover(false)}
       style={[styles.row, hover ? styles.rowHover : null]}>
       <View style={[styles.cell, styles.cellDivider, styles.colName]}>
-        <MacTextInput
+        <CellInput
           testID="module-name"
           value={row.name}
           onChangeText={onName}
           onBlur={onBlur}
           placeholder="Untitled"
-          placeholderTextColor={colors.faint}
-          enableFocusRing={false}
-          style={[styles.input, styles.inputName]}
+          style={[styles.input, styles.inputName, styles.flex]}
         />
       </View>
       <MacPressable
@@ -108,14 +115,12 @@ function Row({
         <Tag label={row.color} color={row.color} />
       </MacPressable>
       <View style={[styles.cell, styles.colKeywords, styles.keywordsCell]}>
-        <MacTextInput
+        <CellInput
           testID="module-keywords"
           value={row.keywordsText}
           onChangeText={onKeywords}
           onBlur={onBlur}
           placeholder="cell, mitosis, BIO101"
-          placeholderTextColor={colors.faint}
-          enableFocusRing={false}
           style={[styles.input, styles.flex]}
         />
         <MacPressable
@@ -130,6 +135,53 @@ function Row({
         </MacPressable>
       </View>
     </MacView>
+  );
+}
+
+/** Wraps to the column width and grows the row; Return still commits (no newline). */
+function CellInput({
+  testID,
+  value,
+  onChangeText,
+  onBlur,
+  placeholder,
+  style,
+}: {
+  testID: string;
+  value: string;
+  onChangeText: (v: string) => void;
+  onBlur?: () => void;
+  placeholder: string;
+  style: StyleProp<TextStyle>;
+}) {
+  const ref = useRef<TextInput>(null);
+  const commit = () => {
+    ref.current?.blur();
+    onBlur?.();
+  };
+  const onKeyDown = (e: MacKeyEvent) => {
+    if (e.nativeEvent.key === 'Enter') commit();
+  };
+  return (
+    <MacTextInput
+      ref={ref}
+      testID={testID}
+      value={value}
+      onChangeText={(text) => onChangeText(withoutBreaks(text))}
+      onBlur={onBlur}
+      onSubmitEditing={commit}
+      onKeyDown={onKeyDown}
+      keyDownEvents={COMMIT_KEYS}
+      submitKeyEvents={IS_WINDOWS ? COMMIT_KEYS : undefined}
+      multiline
+      blurOnSubmit
+      submitBehavior="blurAndSubmit"
+      scrollEnabled={false}
+      placeholder={placeholder}
+      placeholderTextColor={colors.faint}
+      enableFocusRing={false}
+      style={style}
+    />
   );
 }
 
