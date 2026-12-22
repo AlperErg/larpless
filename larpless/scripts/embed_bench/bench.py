@@ -12,6 +12,7 @@ with --ocr vision, the default there):
     ...bench.py --courses                                       # sidecar "course" names as custom courses
     ...bench.py --dir holdout                                   # the frozen holdout (score once, never tune)
     ...bench.py --subjects-n 3,5,8,15,46 --ablation             # few-module simulation + channel ablation (#28)
+    ...bench.py --subjects-n 3,5,8,15,46 --subjects-n-off       # same N, plus the true subject allowed off (app roll-up)
     ...bench.py --composite                                     # study screens with a Spotify/Discord/YouTube window on top
     ...bench.py --rollup                                        # optional subjects off: do their screens reach the core subject? (#35)
     ...bench.py --lang es --dir es                              # Spanish screens: es-ES OCR, Spanish keywords, multilingual text model
@@ -89,6 +90,10 @@ p.add_argument("--keyword-report", action="store_true",
 p.add_argument("--subjects-n", metavar="N1,N2",
                help="few-module simulation (#28): score every study screen with only N candidate subjects (the true one + "
                     "N-1 random library subjects, plus a 'hard' draw from the same subject area), e.g. 3,5,8,15,46")
+p.add_argument("--subjects-n-off", action="store_true",
+               help="with --subjects-n: also score the app-faithful case where core subjects stay on and the true "
+                    "subject may be off. A win on a hidden Maths/Computing subject is rolled up; a screen whose "
+                    "subject is off with no general subject is counted as uncovered")
 p.add_argument("--draws", type=int, default=20, help="with --subjects-n: random draws per N (fixed --seed)")
 p.add_argument("--seed", type=int, default=0)
 p.add_argument("--ablation", action="store_true",
@@ -113,6 +118,8 @@ if not args.text_model:
     args.text_model = APP_TEXT_MODEL
     args.text_onnx = args.text_onnx or APP_TEXT_ONNX
 args.ocr_lang = args.ocr_lang or OCR_LANGS[args.lang]
+if args.subjects_n_off and not args.subjects_n:
+    p.error("--subjects-n-off needs --subjects-n")
 sys.stdout.reconfigure(encoding="utf-8")  # Windows consoles default to cp1252; `-I` ignores PYTHONIOENCODING
 
 # Must be set before transformers / huggingface_hub are imported.
@@ -549,6 +556,73 @@ def subjects_n_report(items: list[dict], ns: list[int], draws: int, seed: int, a
             print("  " + f"{name:<17}" + "".join(f"{c:>16}" for c in cells))
 
 
+def app_keep_and_landing(on: set[str]) -> tuple[np.ndarray, dict[str, str]]:
+    """Candidate mask and roll-up map as the app: core stay on, off subjects with a general subject stay hidden."""
+    core = {s["name"] for s in SUBJECTS if s.get("core")}
+    on = set(on) | core
+    keep = np.zeros(len(MODULES), dtype=bool)
+    keep[len(SUBJECTS) :] = True
+    landing: dict[str, str] = {}
+    for i, s in enumerate(SUBJECTS):
+        if s["name"] in on:
+            keep[i] = True
+        elif s.get("general") and s["general"] in on:
+            keep[i] = True
+            landing[s["name"]] = s["general"]
+    return keep, landing
+
+
+def rolled_predict(item: dict, keep: np.ndarray, landing: dict[str, str]) -> str:
+    pred = fused_predict(restrict(item, keep), APP_PARAMS)[0]
+    return landing.get(pred, pred) if pred else pred
+
+
+def subjects_n_off_report(items: list[dict], ns: list[int], draws: int, seed: int) -> None:
+    """App-faithful N-on sweep where the true subject may be off. Core subjects stay on. N is the number of
+    library subjects the user has on, so N < 8 is scored as the 8 core subjects only."""
+    study = [it for it in items if it["expected"] != NOT_STUDY]
+    if not study:
+        return
+    rng = np.random.default_rng(seed)
+    names = [s["name"] for s in SUBJECTS]
+    core = [s["name"] for s in SUBJECTS if s.get("core")]
+    optional = [s["name"] for s in SUBJECTS if not s.get("core")]
+    n_study = len(study)
+    print(f"\nTRUE SUBJECT OFF ({n_study} study screens, {draws} random draws per N, seed {seed}; "
+          f"core always on; app roll-up)")
+    print(f"  {'N':>3}  {'top-1':>13}  {'uncovered':>10}  {'true off':>9}")
+    for n in ns:
+        target_n = max(n, len(core))
+        extra = max(0, target_n - len(core))
+        right = uncovered = true_off = 0
+        scored = 0
+        for _ in range(draws):
+            for it in study:
+                true = it["expected"] if it["expected"] in names else None
+                pool = [name for name in optional if name != true]
+                picked = list(rng.choice(pool, size=min(extra, len(pool)), replace=False)) if extra else []
+                on = set(core) | set(picked)
+                keep, landing = app_keep_and_landing(on)
+                if true and true not in on:
+                    true_off += 1
+                    if true not in landing:
+                        uncovered += 1
+                        continue
+                    expect = landing[true]
+                else:
+                    expect = true
+                pred = rolled_predict(it, keep, landing)
+                scored += 1
+                if pred == expect or pred in it["accept"] or landing.get(pred) in it["accept"]:
+                    right += 1
+        mean_right = right / draws
+        mean_unc = uncovered / draws
+        mean_off = true_off / draws
+        denom = max(n_study - mean_unc, 1e-9)
+        print(f"  {n:>3}  {mean_right:5.1f}/{denom:<5.1f} {100 * mean_right / denom:3.0f}%  "
+              f"{mean_unc:5.1f}/{n_study:<2}  {mean_off:5.1f}/{n_study}")
+
+
 def ablation_report(items: list[dict]) -> None:
     """Channel ablation on the full candidate set (when --subjects-n isn't given)."""
     study = [it for it in items if it["expected"] != NOT_STUDY]
@@ -974,7 +1048,10 @@ def main() -> None:
     if args.keyword_report:
         keyword_report(items)
     if args.subjects_n:
-        subjects_n_report(items, [int(x) for x in args.subjects_n.split(",")], args.draws, args.seed, args.ablation)
+        ns = [int(x) for x in args.subjects_n.split(",")]
+        subjects_n_report(items, ns, args.draws, args.seed, args.ablation)
+        if args.subjects_n_off:
+            subjects_n_off_report(items, ns, args.draws, args.seed)
     elif args.ablation:
         ablation_report(items)
     if args.rollup:
