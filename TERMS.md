@@ -1,6 +1,6 @@
 # LarpLess Terms of Use
 
-**Last updated: 4 November 2026**
+**Last updated: 29 December 2026**
 
 These terms cover using LarpLess, the study tracker for Mac and Windows, and its Friends service. LarpLess is run by **Mustafa Alper Ergüne** ("I", "me"). You can reach me at **privacy@ergune.dev**.
 
@@ -40,19 +40,19 @@ LarpLess is in early testing. Features may change, break or disappear without no
 Don't:
 
 - harass, threaten, bully or impersonate anyone;
-- put hateful, sexual, violent or illegal content in your username or captions;
+- put hateful, sexual, violent or illegal content in your username, captions or comments;
 - send spam, advertising or friend requests in bulk, or create accounts automatically;
 - collect data about other users, or access or try to access anyone else's account or data;
 - try to get around the server's security, or overload or disrupt it;
 - use Friends for anything illegal.
 
-To keep spam out, Friends limits how many friend requests, username lookups and posts an account can make in an hour and in a day, and how many accounts can be created in an hour.
+To keep spam out, Friends limits how many friend requests, username lookups, posts, comments and reports an account can make in an hour and in a day, and how many accounts can be created in an hour.
 
 If you find a security problem, report it to privacy@ergune.dev and don't access other people's data. I welcome reports made in good faith.
 
 ## 6. What you post
 
-You keep all rights to what you post: your captions and your session stats. You give me permission to store them and show them to you and your friends, only to run the Friends service. That permission ends when you delete the content or your account, except for the short-lived logs described in the [Privacy Policy](PRIVACY.md). Only post what you have the right to post.
+You keep all rights to what you post: your captions, comments, reactions and session stats. You give me permission to store them and show them to you and your friends, only to run the Friends service. That permission ends when you delete the content or your account, except for the short-lived logs described in the [Privacy Policy](PRIVACY.md). Only post what you have the right to post.
 
 ## 7. Removing content and accounts
 
@@ -62,7 +62,7 @@ You can stop at any time: turn Friends off in **Settings → Friends**, or delet
 
 ## 8. Privacy
 
-The [Privacy Policy](PRIVACY.md) explains what LarpLess handles and what the Friends server stores. In short: screenshots and webcam images never leave your computer, and Friends stores only your account, your friendships and the stats you choose to post.
+The [Privacy Policy](PRIVACY.md) explains what LarpLess handles and what the Friends server stores. In short: screenshots and webcam images never leave your computer, and Friends stores only your account, your friendships, the stats you choose to post, and the reactions and comments on those posts.
 
 ## 9. Price
 

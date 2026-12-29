@@ -5,7 +5,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { create } from 'zustand';
 import * as api from '../social/api';
-import type { FeedPost, FriendLists, Profile, PublishInput } from '../social/api';
+import type { FeedPost, FriendLists, FriendProfile, Profile, PublishInput, ReactionEmoji } from '../social/api';
 import { getSupabase, isSupabaseConfigured, newResetSupabase } from '../social/supabase';
 
 export type AuthStatus = 'unconfigured' | 'loading' | 'signedOut' | 'signedIn';
@@ -54,6 +54,12 @@ export interface SocialActions {
   publish(input: PublishInput): Promise<void>;
   /** Delete your post of this session from the feed. The session itself stays in local history. */
   unpublish(sessionId: string): Promise<void>;
+  loadFriend(userId: string): Promise<FriendProfile>;
+  loadPost(postId: string): Promise<FeedPost>;
+  react(postId: string, emoji: ReactionEmoji, current: ReactionEmoji | null): Promise<void>;
+  comment(postId: string, body: string): Promise<void>;
+  removeComment(commentId: string): Promise<void>;
+  reportComment(commentId: string): Promise<void>;
 }
 
 export type SocialStore = SocialState & SocialActions;
@@ -214,7 +220,7 @@ export function createSocialStore(
         const seq = ++refreshSeq;
         set({ refreshing: true });
         const client = getClient();
-        const [feed, lists] = await Promise.allSettled([api.fetchFeed(client), api.listFriendships(client, userId)]);
+        const [feed, lists] = await Promise.allSettled([api.fetchFeed(client, 50, userId), api.listFriendships(client, userId)]);
         if (get().userId !== userId || seq !== refreshSeq) return;
         set({
           refreshing: false,
@@ -255,6 +261,32 @@ export function createSocialStore(
           postedSessionIds: s.postedSessionIds.filter((id) => id !== sessionId),
           feed: s.feed.filter((p) => !(p.userId === userId && p.localSessionId === sessionId)),
         }));
+      },
+
+      loadFriend: (friendId) => api.fetchFriendProfile(getClient(), friendId, get().userId ?? undefined),
+
+      loadPost: (postId) => api.fetchPost(getClient(), postId, get().userId ?? undefined),
+
+      react: async (postId, emoji, current) => {
+        const userId = requireUser();
+        await api.setReaction(getClient(), userId, postId, current === emoji ? null : emoji);
+        await get().refresh();
+      },
+
+      comment: async (postId, body) => {
+        await api.addComment(getClient(), requireUser(), postId, body);
+        await get().refresh();
+      },
+
+      removeComment: async (commentId) => {
+        requireUser();
+        await api.deleteComment(getClient(), commentId);
+        await get().refresh();
+      },
+
+      reportComment: async (commentId) => {
+        await api.reportComment(getClient(), requireUser(), commentId);
+        await get().refresh();
       },
     };
   });

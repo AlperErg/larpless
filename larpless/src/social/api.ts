@@ -4,6 +4,11 @@
  */
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { BreakdownEntry, SessionSummary, TagColor } from '../contracts/domain';
+import { commentProblem, isReaction } from './moderation';
+import type { ReactionEmoji } from './moderation';
+
+export { commentProblem, COMMENTS_LOADED, MAX_COMMENT, MAX_COMMENTS_PER_POST, REACTIONS } from './moderation';
+export type { ReactionEmoji } from './moderation';
 
 export interface Profile {
   id: string;
@@ -39,6 +44,33 @@ export interface FeedPost {
   caption: string | null;
   startedAt: number;
   createdAt: number;
+  reactions?: ReactionTally[];
+  myReaction?: ReactionEmoji | null;
+  comments?: FeedComment[];
+  /** Total comments on the post, including ones older than the loaded slice. */
+  commentCount?: number;
+}
+
+export interface ReactionTally {
+  emoji: ReactionEmoji;
+  count: number;
+}
+
+export interface FeedComment {
+  id: string;
+  postId: string;
+  userId: string;
+  username: string;
+  body: string;
+  hidden: boolean;
+  createdAt: number;
+}
+
+export interface FriendProfile {
+  profile: Profile;
+  posts: FeedPost[];
+  streak: number;
+  totalS: number;
 }
 
 export interface PublishInput {
@@ -77,6 +109,9 @@ const LIMIT_MESSAGES: Record<string, string> = {
   'rate_limit:friend_request': "You've sent a lot of friend requests. Try again in an hour.",
   'rate_limit:lookup': "You've looked up a lot of usernames. Try again in an hour.",
   'rate_limit:post': "You've posted a lot of sessions. Try again later.",
+  'rate_limit:comment': "You've posted a lot of comments. Try again later.",
+  comment_limit: 'This post already has 20 comments.',
+  'rate_limit:report': "You've sent a lot of reports. Try again later.",
   'rate_limit:recovery': 'Too many tries for this account. Try again in an hour.',
   'rate_limit:recovery_code': "You've made a lot of recovery codes. Try again in an hour.",
 };
@@ -466,16 +501,150 @@ export function toFeedPost(r: PostRow): FeedPost {
     caption: typeof r.caption === 'string' ? r.caption : null,
     startedAt: Date.parse(r.started_at),
     createdAt: Date.parse(r.created_at),
+    reactions: [],
+    myReaction: null,
+    comments: [],
+    commentCount: 0,
   };
 }
 
+const POST_SELECT = '*, profiles(username)';
+
 /** You and your accepted friends, newest first (RLS does the filtering). */
-export async function fetchFeed(client: SupabaseClient, limit = 50): Promise<FeedPost[]> {
+export async function fetchFeed(client: SupabaseClient, limit = 50, myId?: string): Promise<FeedPost[]> {
   const { data, error } = await client
     .from('posts')
-    .select('*, profiles(username)')
+    .select(POST_SELECT)
     .order('created_at', { ascending: false })
     .limit(limit);
   if (error) throw new SocialError(error.message);
-  return ((data ?? []) as unknown as PostRow[]).map(toFeedPost);
+  return hydratePosts(client, ((data ?? []) as unknown as PostRow[]).map(toFeedPost), myId);
+}
+
+/** One friend's shared sessions, newest first. RLS hides anyone who isn't you or an accepted friend. */
+export async function fetchUserPosts(client: SupabaseClient, userId: string, myId?: string, limit = 50): Promise<FeedPost[]> {
+  const { data, error } = await client
+    .from('posts')
+    .select(POST_SELECT)
+    .eq('user_id', userId)
+    .order('created_at', { ascending: false })
+    .limit(limit);
+  if (error) throw new SocialError(error.message);
+  return hydratePosts(client, ((data ?? []) as unknown as PostRow[]).map(toFeedPost), myId);
+}
+
+export async function fetchPost(client: SupabaseClient, postId: string, myId?: string): Promise<FeedPost> {
+  const { data, error } = await client.from('posts').select(POST_SELECT).eq('id', postId).maybeSingle();
+  if (error) throw new SocialError(error.message);
+  if (!data) throw new SocialError('That session is no longer shared.');
+  const [post] = await hydratePosts(client, [toFeedPost(data as unknown as PostRow)], myId);
+  return post;
+}
+
+/** Profile plus shared-session totals. Streak is the newest post's, or 0 with none. */
+export async function fetchFriendProfile(client: SupabaseClient, userId: string, myId?: string): Promise<FriendProfile> {
+  const [profile, posts] = await Promise.all([getProfile(client, userId), fetchUserPosts(client, userId, myId)]);
+  return {
+    profile,
+    posts,
+    streak: posts[0]?.streak ?? 0,
+    totalS: posts.reduce((sum, p) => sum + p.totalS, 0),
+  };
+}
+
+interface ReactionRow {
+  post_id: string;
+  user_id: string;
+  emoji: string;
+}
+
+interface CommentRow {
+  id: string;
+  post_id: string;
+  user_id: string;
+  body: string;
+  hidden: boolean;
+  created_at: string;
+  username: string | null;
+  comment_count: number;
+}
+
+/** Adds reactions and the newest comments. An older schema without those tables leaves the posts unchanged. */
+async function hydratePosts(client: SupabaseClient, posts: FeedPost[], myId?: string): Promise<FeedPost[]> {
+  if (!posts.length) return posts;
+  const ids = posts.map((p) => p.id);
+  const [reactions, comments] = await Promise.all([
+    client.from('post_reactions').select('post_id, user_id, emoji').in('post_id', ids),
+    client.rpc('recent_post_comments', { p_post_ids: ids }),
+  ]);
+  if (reactions.error || comments.error) return posts;
+
+  const byPost = new Map(
+    posts.map((p) => [p.id, { ...p, reactions: [] as ReactionTally[], comments: [] as FeedComment[], myReaction: null as ReactionEmoji | null, commentCount: 0 }]),
+  );
+  for (const row of (reactions.data ?? []) as ReactionRow[]) {
+    const post = byPost.get(row.post_id);
+    if (!post || !isReaction(row.emoji)) continue;
+    const tally = post.reactions.find((r) => r.emoji === row.emoji);
+    if (tally) tally.count += 1;
+    else post.reactions.push({ emoji: row.emoji, count: 1 });
+    if (myId && row.user_id === myId) post.myReaction = row.emoji;
+  }
+  for (const row of (comments.data ?? []) as CommentRow[]) {
+    const post = byPost.get(row.post_id);
+    if (!post || typeof row.body !== 'string') continue;
+    post.commentCount = typeof row.comment_count === 'number' ? row.comment_count : post.commentCount;
+    post.comments.push({
+      id: row.id,
+      postId: row.post_id,
+      userId: row.user_id,
+      username: row.username ?? 'unknown',
+      body: row.body,
+      hidden: row.hidden === true,
+      createdAt: Date.parse(row.created_at),
+    });
+  }
+  return posts.map((p) => byPost.get(p.id) ?? p);
+}
+
+/** Sets, replaces or clears your reaction. Passing the current emoji removes it. */
+export async function setReaction(
+  client: SupabaseClient,
+  myId: string,
+  postId: string,
+  emoji: ReactionEmoji | null,
+): Promise<void> {
+  if (emoji === null) {
+    const { error } = await client.from('post_reactions').delete().eq('post_id', postId).eq('user_id', myId);
+    if (error) throw new SocialError(error.message);
+    return;
+  }
+  if (!isReaction(emoji)) throw new SocialError('That reaction is not allowed.');
+  const { error } = await client.from('post_reactions').upsert({ post_id: postId, user_id: myId, emoji });
+  if (error) throw serverError(error);
+}
+
+export async function addComment(client: SupabaseClient, myId: string, postId: string, raw: string): Promise<void> {
+  const problem = commentProblem(raw);
+  if (problem) throw new SocialError(problem);
+  const body = raw.trim();
+  const { error } = await client.from('post_comments').insert({ post_id: postId, user_id: myId, body });
+  if (error) {
+    if (/comment_limit/i.test(error.message)) throw new SocialError('This post already has 20 comments.');
+    throw serverError(error);
+  }
+}
+
+export async function deleteComment(client: SupabaseClient, commentId: string): Promise<void> {
+  const { error } = await client.from('post_comments').delete().eq('id', commentId);
+  if (error) throw new SocialError(error.message);
+}
+
+export async function reportComment(client: SupabaseClient, myId: string, commentId: string): Promise<void> {
+  const { error } = await client.from('comment_reports').insert({ comment_id: commentId, reporter_id: myId });
+  if (error) {
+    if (error.code === UNIQUE_VIOLATION) return;
+    if (/cannot report your own comment/i.test(error.message)) throw new SocialError("You can't report your own comment.");
+    throw serverError(error);
+  }
 }

@@ -1,6 +1,6 @@
 # LarpLess Privacy Policy
 
-**Last updated: 18 December 2026**
+**Last updated: 29 December 2026**
 
 LarpLess is a study tracker for Mac and Windows. It looks at your screen and webcam to tell when you're studying, and it's built so that what it sees stays on your computer. This policy explains what LarpLess handles, where it goes, and what you can do about it. LarpLess is open source, so you can check every claim here in the code.
 
@@ -9,7 +9,7 @@ LarpLess is a study tracker for Mac and Windows. It looks at your screen and web
 - Screenshots and webcam images are analysed in your computer's memory and then thrown away. They are never saved, and never sent over the internet.
 - Your study history is saved only on your computer.
 - **Friends is off by default.** Until you turn it on, LarpLess sends nothing to me or to anyone else, apart from downloads you start yourself and, on a Mac, update checks you start or allow (see [Downloads you start](#downloads-you-start) and [Updates](#updates)).
-- If you turn Friends on, my server stores your username, your friend requests and friendships, and the stats of sessions you choose to post.
+- If you turn Friends on, my server stores your username, your friend requests and friendships, the stats of sessions you choose to post, and the reactions and comments you leave on posts you can see.
 - The app has no ads, analytics or tracking. The website counts visits with cookieless analytics (see [The website](#3-the-website-and-update-checks)). I don't sell your data or use it to train AI models.
 
 ## Who is responsible
@@ -78,10 +78,13 @@ Friends lets you post a finished session's stats for your friends to see. It's o
 | **Account** | Your username; a placeholder email address made from it (`username@larpless.local`, which can't receive mail); your password, stored only as a one-way hash, so nobody can read it, me included; a one-way hash of your recovery code, and when it was made; when you created the account and last signed in | Me, as administrator. Your username is visible to your friends and to anyone you've sent a friend request to or had one from. Anyone else can find your account only by typing your exact username. |
 | **Sign-in sessions** | For each device you're signed in on: its IP address, its user agent (a short description of the app and operating system) and when you signed in | Me, as administrator |
 | **Friend requests and friendships** | Who sent a request to whom, whether it was accepted, and when | You and the other person |
-| **Limit records** | When you sent a friend request, looked up a username, posted or made a recovery code, and when someone tried a recovery code with your username (kept under a one-way hash of the username, not linked to your account), used to enforce limits against spam and guessing; all kept for a day | Nobody; only the server's limit checks read them |
+| **Limit records** | When you sent a friend request, looked up a username, posted, commented, reported a comment or made a recovery code, and when someone tried a recovery code with your username (kept under a one-way hash of the username, not linked to your account), used to enforce limits against spam and guessing; all kept for a day | Nobody; only the server's limit checks read them |
 | **Posts** | Only sessions you choose to post: when the session started, the time you studied, your focus score, Pomodoros, streak, the subject breakdown (subject names, including the names of your own courses, with the time and share for each, and the time you were distracted), the caption you write (up to 280 characters), the app's ID for the session (made from its start time), which stops it being posted twice, and when you posted | You and your accepted friends |
+| **Reactions** | The emoji you pick on a post you can see, and when you picked it | You and your accepted friends who can see that post |
+| **Comments** | The text you write under a post (up to 280 characters), when you wrote it, and whether it was hidden after reports | You and your accepted friends who can see that post. A hidden comment stays visible to its author so they can delete it |
+| **Comment reports** | Who reported which comment, and when | Nobody through the app; I can read them as administrator. Three reports hide the comment |
 
-Posts never include your session timeline, screenshots, images, window titles, app names, or anything else from your screen or camera. A caption is free text, so don't write anything in it you wouldn't want your friends to read.
+Posts never include your session timeline, screenshots, images, window titles, app names, or anything else from your screen or camera. A caption or comment is free text, so don't write anything in it you wouldn't want your friends to read.
 
 The service also keeps **technical logs**. The hosting provider records each request to the server, including the IP address it came from and the time, so the service can run and be kept secure. These logs are deleted automatically after 1 day, and logs of sign-in events after 1 hour.
 
@@ -89,8 +92,8 @@ The service also keeps **technical logs**. The hosting provider records each req
 
 | Purpose | Data | Legal basis |
 | --- | --- | --- |
-| Running your account and Friends: signing you in, handling friend requests, showing your posts to your friends | Account, sign-in sessions, friendships, posts | Necessary to provide the service you asked for (KVKK Art. 5(2)(c); GDPR Art. 6(1)(b)) |
-| Keeping the service secure, preventing abuse and fixing problems | Sign-in sessions, limit records, technical logs | My legitimate interest in a secure, working service (KVKK Art. 5(2)(f); GDPR Art. 6(1)(f)) |
+| Running your account and Friends: signing you in, handling friend requests, showing your posts, reactions and comments to your friends | Account, sign-in sessions, friendships, posts, reactions, comments | Necessary to provide the service you asked for (KVKK Art. 5(2)(c); GDPR Art. 6(1)(b)) |
+| Keeping the service secure, preventing abuse and fixing problems | Sign-in sessions, limit records, comment reports, technical logs | My legitimate interest in a secure, working service (KVKK Art. 5(2)(f); GDPR Art. 6(1)(f)) |
 | Meeting a legal obligation, such as a valid order from a court or authority | Only what the obligation requires | Legal obligation (KVKK Art. 5(2)(ç); GDPR Art. 6(1)(c)) |
 
 The data is collected electronically, through the LarpLess app, when you create an account and use Friends.
@@ -105,16 +108,16 @@ I don't share the data with anyone else, unless the law requires it.
 
 ### How long it's kept
 
-- **Account, friendships and posts:** until you delete your account, or I delete it under the [Terms of Use](TERMS.md). Removing a friend deletes that friendship, and they stop seeing your posts. When you delete a session you posted, you can delete its post with it.
+- **Account, friendships, posts, reactions, comments and reports:** until you delete your account, or I delete it under the [Terms of Use](TERMS.md). Removing a friend deletes that friendship, and they stop seeing your posts, reactions and comments. When you delete a session you posted, you can delete its post with it, and its reactions and comments go with the post.
 - **Sign-in sessions:** until you sign out on that device, or delete your account.
 - **Limit records:** 1 day.
 - **Technical logs:** 1 day. Logs of sign-in events: 1 hour.
 
-When you delete your account (**Settings → Account → Delete account**), your account, profile, recovery code, friendships, posts, limit records and sign-in sessions are deleted from the server straight away. Records of recovery-code tries, which aren't linked to your account, are deleted within a day. If I ever shut the Friends service down, I'll delete its data.
+When you delete your account (**Settings → Account → Delete account**), your account, profile, recovery code, friendships, posts, reactions, comments, reports, limit records and sign-in sessions are deleted from the server straight away. Records of recovery-code tries, which aren't linked to your account, are deleted within a day. If I ever shut the Friends service down, I'll delete its data.
 
 ### Security
 
-All connections to the server use HTTPS. The database's access rules let only you and your friends read your posts, and stop anyone else from changing your account or posts. Passwords and recovery codes are stored as hashes, and your sign-in token on your computer is kept in the Keychain, or encrypted for your Windows user account. No system is perfectly secure. If a breach affects your data, I'll notify the authorities and the people affected, as the law requires.
+All connections to the server use HTTPS. The database's access rules let only you and your friends read your posts, reactions and comments, and stop anyone else from changing your account, posts, reactions or comments. Passwords and recovery codes are stored as hashes, and your sign-in token on your computer is kept in the Keychain, or encrypted for your Windows user account. No system is perfectly secure. If a breach affects your data, I'll notify the authorities and the people affected, as the law requires.
 
 ### Age
 
