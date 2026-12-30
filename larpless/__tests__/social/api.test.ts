@@ -273,34 +273,37 @@ describe('friend requests', () => {
   it('inserts a pending request', async () => {
     const f = fakeSupabase({ 'rpc:find_profile': [{ data: [{ id: THEM, username: 'them' }] }], friendships: [{ data: null }, {}] });
     await expect(api.sendFriendRequest(f.client, ME, 'them')).resolves.toBe('sent');
-    // Looked up by exact username through find_profile(), never by reading the profiles table (#6).
-    expect(f.rpc).toHaveBeenCalledWith('find_profile', { p_username: 'them' });
+    // Looked up by exact username through find_profile(), never by reading the profiles table (#6), and
+    // only after a request of its own has counted the lookup.
+    expect(f.rpc.mock.calls).toEqual([
+      ['start_lookup', { p_username: 'them' }],
+      ['find_profile', { p_username: 'them' }],
+    ]);
     expect(f.calls.some((c) => c.table === 'profiles')).toBe(false);
     expect(f.opsFor('friendships', 1)).toEqual([['insert', [{ requester_id: ME, addressee_id: THEM }]]]);
   });
 
   it('explains the database limits and an out-of-date schema', async () => {
     const f = fakeSupabase({
-      'rpc:find_profile': [
+      'rpc:start_lookup': [
         { error: { message: 'Could not find the function', code: 'PGRST202' } },
         { error: { message: 'rate_limit:lookup', code: 'P0001' } },
-        { data: [{ id: THEM, username: 'them' }] },
       ],
+      'rpc:find_profile': [{ data: [{ id: THEM, username: 'them' }] }],
       friendships: [{ data: null }, { error: { message: 'rate_limit:friend_request', code: 'P0001' } }],
     });
-    await expect(api.sendFriendRequest(f.client, ME, 'them')).rejects.toThrow(/Run the latest supabase\/schema\.sql/);
+    await expect(api.sendFriendRequest(f.client, ME, 'them')).rejects.toThrow(/run the latest supabase\/schema\.sql/);
     await expect(api.sendFriendRequest(f.client, ME, 'them')).rejects.toThrow(/looked up a lot of usernames/);
     await expect(api.sendFriendRequest(f.client, ME, 'them')).rejects.toThrow(/sent a lot of friend requests/);
   });
 
   it('splits friendships into friends, incoming and outgoing', () => {
-    const p = (id: string, username: string) => ({ id, username });
     const lists = api.splitFriendships(
       [
-        { id: 'a', status: 'accepted', requester_id: ME, addressee_id: 'u2', requester: p(ME, 'me'), addressee: p('u2', 'zed') },
-        { id: 'b', status: 'accepted', requester_id: 'u3', addressee_id: ME, requester: p('u3', 'amy'), addressee: p(ME, 'me') },
-        { id: 'c', status: 'pending', requester_id: 'u4', addressee_id: ME, requester: p('u4', 'bo'), addressee: p(ME, 'me') },
-        { id: 'd', status: 'pending', requester_id: ME, addressee_id: 'u5', requester: p(ME, 'me'), addressee: p('u5', 'cy') },
+        { id: 'a', status: 'accepted', requester_id: ME, addressee_id: 'u2', requester_username: 'me', addressee_username: 'zed' },
+        { id: 'b', status: 'accepted', requester_id: 'u3', addressee_id: ME, requester_username: 'amy', addressee_username: 'me' },
+        { id: 'c', status: 'pending', requester_id: 'u4', addressee_id: ME, requester_username: 'bo', addressee_username: 'me' },
+        { id: 'd', status: 'pending', requester_id: ME, addressee_id: 'u5', requester_username: 'me', addressee_username: 'cy' },
       ],
       ME,
     );
@@ -345,7 +348,7 @@ describe('posts', () => {
 
   it('maps feed rows', async () => {
     const f = fakeSupabase({
-      posts: [
+      'rpc:feed_posts': [
         {
           data: [
             {
@@ -360,7 +363,7 @@ describe('posts', () => {
               caption: null,
               started_at: '2026-10-09T13:00:00Z',
               created_at: '2026-10-09T13:30:00Z',
-              profiles: { username: 'them' },
+              username: 'them',
             },
           ],
         },
@@ -369,7 +372,9 @@ describe('posts', () => {
     const feed = await api.fetchFeed(f.client);
     expect(feed[0]).toMatchObject({ id: 'p1', username: 'them', totalS: 1800, focusPct: 70, createdAt: Date.parse('2026-10-09T13:30:00Z') });
     expect(feed[0].breakdown[0]).toMatchObject({ label: 'Maths', color: 'blue', pct: 70 });
-    expect(f.opsFor('posts')).toContainEqual(['order', ['created_at', { ascending: false }]]);
+    expect(f.rpc).toHaveBeenCalledWith('feed_posts', { p_limit: 50 });
+    // Signed-in users can't read these as tables, so nothing may try to.
+    expect(f.calls).toEqual([]);
   });
 
   it('drops malformed breakdown entries from a friend’s post instead of passing them to the UI', () => {
@@ -384,7 +389,7 @@ describe('posts', () => {
       caption: null,
       started_at: '2026-10-09T13:00:00Z',
       created_at: '2026-10-09T13:30:00Z',
-      profiles: { username: 'them' },
+      username: 'them',
     };
     const post = api.toFeedPost({
       ...row,
@@ -419,14 +424,14 @@ describe('friend profiles', () => {
     caption: null,
     started_at: '2026-10-09T13:00:00Z',
     created_at: '2026-10-09T13:30:00Z',
-    profiles: { username: 'them' },
+    username: 'them',
   };
 
   it('lists one user’s posts and totals their shared time', async () => {
     const f = fakeSupabase({
-      profiles: [{ data: { id: THEM, username: 'them' } }],
-      posts: [{ data: [row, { ...row, id: 'p0', total_s: 600, streak: 3 }] }],
-      post_reactions: [{ data: [] }],
+      'rpc:get_profile': [{ data: [{ id: THEM, username: 'them' }] }],
+      'rpc:feed_posts': [{ data: [row, { ...row, id: 'p0', total_s: 600, streak: 3 }] }],
+      'rpc:post_reactions_for': [{ data: [] }],
       'rpc:recent_post_comments': [{ data: [] }],
     });
     const profile = await api.fetchFriendProfile(f.client, THEM, ME);
@@ -434,18 +439,28 @@ describe('friend profiles', () => {
     expect(profile.posts.map((p) => p.id)).toEqual(['p1', 'p0']);
     expect(profile.streak).toBe(4);
     expect(profile.totalS).toBe(2400);
-    expect(f.opsFor('posts')).toContainEqual(['eq', ['user_id', THEM]]);
+    expect(f.rpc).toHaveBeenCalledWith('get_profile', { p_user: THEM });
   });
 
   it('fetchUserPosts asks only for that user', async () => {
-    const f = fakeSupabase({ posts: [{ data: [row] }], post_reactions: [{ data: [] }], 'rpc:recent_post_comments': [{ data: [] }] });
+    const f = fakeSupabase({ 'rpc:feed_posts': [{ data: [row] }], 'rpc:post_reactions_for': [{ data: [] }], 'rpc:recent_post_comments': [{ data: [] }] });
     await api.fetchUserPosts(f.client, THEM);
-    expect(f.opsFor('posts')).toEqual([
-      ['select', ['*, profiles(username)']],
-      ['eq', ['user_id', THEM]],
-      ['order', ['created_at', { ascending: false }]],
-      ['limit', [50]],
-    ]);
+    expect(f.rpc).toHaveBeenCalledWith('feed_posts', { p_user: THEM, p_limit: 50 });
+  });
+
+  it('fetchPost reads one post, and says so when it is gone or not visible', async () => {
+    const f = fakeSupabase({ 'rpc:get_post': [{ data: [row] }, { data: [] }] });
+    await expect(api.fetchPost(f.client, 'p1')).resolves.toMatchObject({ id: 'p1', username: 'them' });
+    expect(f.rpc).toHaveBeenCalledWith('get_post', { p_post: 'p1' });
+    await expect(api.fetchPost(f.client, 'p1')).rejects.toThrow('That session is no longer shared.');
+  });
+
+  it('asks for a schema update when the server predates the read functions', async () => {
+    const missing = { error: { message: 'Could not find the function', code: 'PGRST202' } };
+    const f = fakeSupabase({ 'rpc:feed_posts': [missing], 'rpc:get_profile': [missing], 'rpc:list_friendships': [missing] });
+    await expect(api.fetchFeed(f.client)).rejects.toThrow(/needs an update/);
+    await expect(api.getProfile(f.client, ME)).rejects.toThrow(/needs an update/);
+    await expect(api.listFriendships(f.client, ME)).rejects.toThrow(/needs an update/);
   });
 });
 
@@ -487,7 +502,7 @@ describe('reactions and comments', () => {
 
   it('hydrates reactions and the newest comments onto a feed post', async () => {
     const f = fakeSupabase({
-      posts: [
+      'rpc:feed_posts': [
         {
           data: [
             {
@@ -502,12 +517,12 @@ describe('reactions and comments', () => {
               caption: null,
               started_at: '2026-10-09T13:00:00Z',
               created_at: '2026-10-09T13:30:00Z',
-              profiles: { username: 'them' },
+              username: 'them',
             },
           ],
         },
       ],
-      post_reactions: [{ data: [{ post_id: 'p1', user_id: ME, emoji: '🔥' }, { post_id: 'p1', user_id: THEM, emoji: '🔥' }] }],
+      'rpc:post_reactions_for': [{ data: [{ post_id: 'p1', user_id: ME, emoji: '🔥' }, { post_id: 'p1', user_id: THEM, emoji: '🔥' }] }],
       'rpc:recent_post_comments': [
         {
           data: [
@@ -531,6 +546,7 @@ describe('reactions and comments', () => {
     expect(post.comments).toEqual([expect.objectContaining({ id: 'c1', body: 'Thanks', username: 'them' })]);
     expect(post.commentCount).toBe(12);
     expect(f.rpc).toHaveBeenCalledWith('recent_post_comments', { p_post_ids: ['p1'] });
+    expect(f.rpc).toHaveBeenCalledWith('post_reactions_for', { p_post_ids: ['p1'] });
   });
 });
 

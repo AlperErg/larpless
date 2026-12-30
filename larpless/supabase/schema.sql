@@ -3,6 +3,12 @@
 -- Also turn off Authentication > Sign In / Providers > Email > "Confirm email":
 -- accounts use <username>@larpless.local addresses that can't receive mail.
 
+-- Helpers the policies and read functions below share. The API only exposes the public schema, so nobody
+-- can call these directly; signed-in users need USAGE because policies run as the caller.
+create schema if not exists private;
+revoke all on schema private from public, anon;
+grant usage on schema private to authenticated;
+
 -- Profiles -------------------------------------------------------------------
 
 create table if not exists public.profiles (
@@ -48,6 +54,34 @@ create trigger on_auth_user_created
   after insert on auth.users
   for each row execute function public.handle_new_user();
 
+-- Sign-up and PUT /auth/v1/user store whatever JSON the caller sends as user metadata, up to about 1 MB
+-- each, which would let a few hundred accounts fill the database. The app sends only the username, and
+-- Auth adds its own few fields (under 200 bytes in all). An unchanged value is never re-checked, so an
+-- account from before the cap can still change its password.
+create or replace function public.limit_user_metadata()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if tg_op = 'UPDATE' and new.raw_user_meta_data is not distinct from old.raw_user_meta_data then
+    return new;
+  end if;
+  if octet_length(new.raw_user_meta_data::text) > 2048 then
+    raise exception 'metadata_limit' using errcode = 'P0001';
+  end if;
+  return new;
+end;
+$$;
+
+revoke execute on function public.limit_user_metadata() from public, anon, authenticated;
+
+drop trigger if exists on_auth_user_metadata on auth.users;
+create trigger on_auth_user_metadata
+  before insert or update of raw_user_meta_data on auth.users
+  for each row execute function public.limit_user_metadata();
+
 -- Settings > Delete account. Removes the caller's auth user; the profile, friendships and posts
 -- cascade from it. Security definer because the API roles can't touch auth.users.
 create or replace function public.delete_account()
@@ -74,13 +108,19 @@ create table if not exists public.rate_events (
   at timestamptz not null default now()
 );
 
+-- What a lookup was for (a SHA-256 of the username), so find_profile() can tell that it was counted.
+alter table public.rate_events add column if not exists detail bytea;
+
 create index if not exists rate_events_user_kind_at_idx on public.rate_events (user_id, kind, at);
 
 -- RLS with no policies: the API roles can't read or write the log; only check_rate() below can.
 alter table public.rate_events enable row level security;
 revoke all on public.rate_events from anon, authenticated;
 
-create or replace function public.check_rate(p_kind text, p_per_hour integer, p_per_day integer)
+-- The version before p_detail; left in place it would make three-argument calls ambiguous.
+drop function if exists public.check_rate(text, integer, integer);
+
+create or replace function public.check_rate(p_kind text, p_per_hour integer, p_per_day integer, p_detail bytea default null)
 returns void
 language plpgsql
 security definer
@@ -105,11 +145,11 @@ begin
   if last_hour >= p_per_hour or last_day >= p_per_day then
     raise exception 'rate_limit:%', p_kind using errcode = 'P0001';
   end if;
-  insert into public.rate_events (user_id, kind) values (me, p_kind);
+  insert into public.rate_events (user_id, kind, detail) values (me, p_kind, p_detail);
 end;
 $$;
 
-revoke execute on function public.check_rate(text, integer, integer) from public, anon, authenticated;
+revoke execute on function public.check_rate(text, integer, integer, bytea) from public, anon, authenticated;
 
 -- Account recovery -----------------------------------------------------------
 -- Accounts have no real email, so a forgotten password is reset with a recovery code instead. The app
@@ -280,6 +320,28 @@ $$;
 
 revoke execute on function public.check_recovery_rate(bytea, text, integer, integer) from public, anon, authenticated;
 
+-- Misses across every username together. The limit per username says nothing about someone trying a new
+-- made-up one each time, and each try is stored for a day, so without this a signed-out caller could fill
+-- the database. Only misses count here: an owner whose code's first group matches never meets this limit.
+-- Requests running at the same moment can overshoot it by a few, which doesn't matter for a storage cap.
+create or replace function public.check_recovery_misses()
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if (
+    select count(*) from public.recovery_attempts a
+    where a.at > now() - interval '1 hour' and a.kind = 'miss'
+  ) >= 1000 then
+    raise exception 'rate_limit:recovery_all' using errcode = 'P0001';
+  end if;
+end;
+$$;
+
+revoke execute on function public.check_recovery_misses() from public, anon, authenticated;
+
 -- Forgot password, step one: signed-out callers send the username and the code. Returns a one-time random
 -- password to sign in with (the app then sets the real one through Auth), or null when the username or
 -- code is wrong, the same answer for both.
@@ -289,7 +351,8 @@ revoke execute on function public.check_recovery_rate(bytea, text, integer, inte
 -- or no code) counts as a miss, 20 an hour and 100 a day; only one whose first group matches, which in
 -- practice means the owner, counts against the strict limit of 10 an hour and 30 a day. Finding a first
 -- group by trying them all would take centuries at 100 misses a day. Wrong codes return instead of
--- raising, so the attempt stays counted.
+-- raising, so the attempt stays counted. Misses also share one limit over all usernames
+-- (check_recovery_misses).
 create or replace function public.redeem_recovery_code(p_username text, p_code text)
 returns text
 language plpgsql
@@ -298,17 +361,24 @@ security definer
 set search_path = ''
 as $$
 declare
-  wanted text := lower(ltrim(trim(p_username), '@'));
-  name_hash bytea := sha256(convert_to('recovery:' || wanted, 'UTF8'));
-  code text := public.normalize_recovery_code(p_code);
+  wanted text;
+  name_hash bytea;
+  code text;
   target uuid;
   stored public.recovery_codes%rowtype;
   one_time text;
 begin
-  -- No account can have such a name, and everyone can tell, so there's nothing to count.
-  if wanted !~ '^[a-z0-9_]{3,20}$' then
+  -- Before any work on them: a request can carry megabytes, and this function needs no account.
+  if octet_length(p_username) > 128 or octet_length(p_code) > 128 then
     return null;
   end if;
+  wanted := lower(ltrim(trim(p_username), '@'));
+  -- No account can have such a name, and everyone can tell, so there's nothing to count.
+  if wanted is null or wanted !~ '^[a-z0-9_]{3,20}$' then
+    return null;
+  end if;
+  name_hash := sha256(convert_to('recovery:' || wanted, 'UTF8'));
+  code := public.normalize_recovery_code(p_code);
   select p.id into target from public.profiles p where p.username = wanted;
   if target is not null then
     select r.* into stored from public.recovery_codes r where r.user_id = target for update;
@@ -316,6 +386,7 @@ begin
   if stored.user_id is null
     or char_length(code) <> 20
     or (stored.prefix_hash is not null and stored.prefix_hash <> public.recovery_code_prefix_hash(target, code)) then
+    perform public.check_recovery_misses();
     perform public.check_recovery_rate(name_hash, 'miss', 20, 100);
     return null;
   end if;
@@ -395,8 +466,39 @@ create policy "profiles visible to you and your connections" on public.profiles
     )
   );
 
--- Add friend: finds one profile by its exact username, so nobody can list the others. Lookups count
--- towards a limit, so usernames can't be guessed in bulk either.
+-- Add friend takes two requests: start_lookup() counts the lookup, then find_profile() answers it. In one
+-- request the count could be undone: a caller can make the API fail after the function has run (by casting
+-- the username to a number, say), which rolls the count back while the error still shows the answer.
+-- Usernames can't be guessed in bulk because find_profile() only answers a lookup already on record.
+create or replace function private.lookup_hash(p_username text)
+returns bytea
+language sql
+immutable
+set search_path = ''
+as $$
+  select sha256(convert_to('lookup:' || lower(trim(left(coalesce(p_username, ''), 64))), 'UTF8'));
+$$;
+
+revoke execute on function private.lookup_hash(text) from public;
+
+create or replace function public.start_lookup(p_username text)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if auth.uid() is null then
+    raise exception 'not signed in' using errcode = '42501';
+  end if;
+  perform public.check_rate('lookup', 30, 100, private.lookup_hash(p_username));
+end;
+$$;
+
+revoke execute on function public.start_lookup(text) from public, anon;
+grant execute on function public.start_lookup(text) to authenticated;
+
+-- Finds one profile by its exact username, so nobody can list the others.
 create or replace function public.find_profile(p_username text)
 returns table (id uuid, username text)
 language plpgsql
@@ -404,9 +506,16 @@ security definer
 set search_path = ''
 as $$
 begin
-  perform public.check_rate('lookup', 30, 100);
+  if not exists (
+    select 1 from public.rate_events e
+    where e.user_id = auth.uid() and e.kind = 'lookup'
+      and e.detail = private.lookup_hash(p_username) and e.at > now() - interval '10 minutes'
+  ) then
+    -- App versions from before start_lookup() show this text as it is.
+    raise exception 'Update LarpLess to add friends.' using errcode = 'P0001';
+  end if;
   return query
-    select p.id, p.username from public.profiles p where p.username = lower(trim(p_username)) limit 1;
+    select p.id, p.username from public.profiles p where p.username = lower(trim(left(p_username, 64))) limit 1;
 end;
 $$;
 
@@ -453,10 +562,6 @@ drop policy if exists "either side removes" on public.friendships;
 create policy "either side removes" on public.friendships
   for delete to authenticated
   using ((select auth.uid()) in (requester_id, addressee_id));
-
--- Only the status can change on update; the two ids are fixed once sent.
-revoke update on public.friendships from anon, authenticated;
-grant update (status) on public.friendships to authenticated;
 
 -- Security invoker, so the friendships policy above applies: the RPC can only
 -- answer for pairs that include the caller, not reveal other users' friends.
@@ -590,8 +695,65 @@ create policy "delete your own posts" on public.posts
   for delete to authenticated
   using (user_id = (select auth.uid()));
 
+-- Who can see what, for the policies and read functions below. Signed-in users can't read posts or
+-- profiles directly (see "Reading through functions"), so these look with the owner's rights. Each one
+-- answers only for the caller.
+create or replace function private.friend_ids()
+returns setof uuid
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select f.addressee_id from public.friendships f where f.requester_id = auth.uid() and f.status = 'accepted'
+  union all
+  select f.requester_id from public.friendships f where f.addressee_id = auth.uid() and f.status = 'accepted';
+$$;
+
+-- Yourself, a friend, or someone with a request between you: the people whose username you can see.
+create or replace function private.knows(p_user uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select p_user = auth.uid() or exists (
+    select 1 from public.friendships f
+    where (f.requester_id = auth.uid() and f.addressee_id = p_user)
+       or (f.addressee_id = auth.uid() and f.requester_id = p_user)
+  );
+$$;
+
+create or replace function private.can_see_post(p_post uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select exists (
+    select 1 from public.posts p
+    where p.id = p_post and (p.user_id = auth.uid() or p.user_id in (select private.friend_ids()))
+  );
+$$;
+
+create or replace function private.my_post_ids()
+returns setof uuid
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select p.id from public.posts p where p.user_id = auth.uid();
+$$;
+
+revoke execute on function private.friend_ids(), private.knows(uuid), private.can_see_post(uuid), private.my_post_ids() from public;
+grant execute on function private.can_see_post(uuid), private.my_post_ids() to authenticated;
+
 -- Reactions and comments (#108) ----------------------------------------------
--- Visible to the same people who can see the post: selecting from posts applies that table's RLS.
+-- Visible to the same people who can see the post, through post_reactions_for() and recent_post_comments().
+-- The select policies here cover only the rows you may change: an update or delete has to find its row.
 
 -- user_id references auth.users, not profiles (the ids and the cascade are the same): with both foreign
 -- keys in the primary key, PostgREST would read this table as a many-to-many between posts and profiles,
@@ -609,16 +771,17 @@ alter table public.post_reactions enable row level security;
 create index if not exists post_reactions_post_idx on public.post_reactions (post_id);
 
 drop policy if exists "reactions visible with the post" on public.post_reactions;
-create policy "reactions visible with the post" on public.post_reactions
+drop policy if exists "find your own reaction" on public.post_reactions;
+create policy "find your own reaction" on public.post_reactions
   for select to authenticated
-  using (exists (select 1 from public.posts p where p.id = post_id));
+  using (user_id = (select auth.uid()));
 
 drop policy if exists "react as yourself" on public.post_reactions;
 create policy "react as yourself" on public.post_reactions
   for insert to authenticated
   with check (
     user_id = (select auth.uid())
-    and exists (select 1 from public.posts p where p.id = post_id)
+    and private.can_see_post(post_id)
   );
 
 drop policy if exists "change your own reaction" on public.post_reactions;
@@ -627,16 +790,13 @@ create policy "change your own reaction" on public.post_reactions
   using (user_id = (select auth.uid()))
   with check (
     user_id = (select auth.uid())
-    and exists (select 1 from public.posts p where p.id = post_id)
+    and private.can_see_post(post_id)
   );
 
 drop policy if exists "remove your own reaction" on public.post_reactions;
 create policy "remove your own reaction" on public.post_reactions
   for delete to authenticated
   using (user_id = (select auth.uid()));
-
-revoke update on public.post_reactions from anon, authenticated;
-grant update (emoji) on public.post_reactions to authenticated;
 
 create or replace function public.stamp_reaction()
 returns trigger
@@ -713,47 +873,6 @@ begin
 end;
 $$;
 
--- Feed helper: the newest 10 comments per post, plus the post's total. Security invoker, so RLS applies.
-create or replace function public.recent_post_comments(p_post_ids uuid[])
-returns table (
-  id uuid,
-  post_id uuid,
-  user_id uuid,
-  body text,
-  hidden boolean,
-  created_at timestamptz,
-  username text,
-  comment_count integer
-)
-language sql
-stable
-security invoker
-set search_path = ''
-as $$
-  with visible as (
-    select
-      c.id,
-      c.post_id,
-      c.user_id,
-      c.body,
-      c.hidden,
-      c.created_at,
-      pr.username,
-      count(*) over (partition by c.post_id)::integer as comment_count,
-      row_number() over (partition by c.post_id order by c.created_at desc) as rn
-    from public.post_comments c
-    left join public.profiles pr on pr.id = c.user_id
-    where c.post_id = any (p_post_ids)
-  )
-  select v.id, v.post_id, v.user_id, v.body, v.hidden, v.created_at, v.username, v.comment_count
-  from visible v
-  where v.rn <= 10
-  order by v.post_id, v.created_at;
-$$;
-
-revoke execute on function public.recent_post_comments(uuid[]) from public, anon;
-grant execute on function public.recent_post_comments(uuid[]) to authenticated;
-
 revoke execute on function public.limit_comments() from public, anon, authenticated;
 
 drop trigger if exists post_comments_rate_limit on public.post_comments;
@@ -761,13 +880,13 @@ create trigger post_comments_rate_limit
   before insert on public.post_comments
   for each row execute function public.limit_comments();
 
--- Hidden comments stay visible to their author, so they can still delete them.
 drop policy if exists "comments visible with the post" on public.post_comments;
-create policy "comments visible with the post" on public.post_comments
+drop policy if exists "find comments you can delete" on public.post_comments;
+create policy "find comments you can delete" on public.post_comments
   for select to authenticated
   using (
-    exists (select 1 from public.posts p where p.id = post_id)
-    and (hidden = false or user_id = (select auth.uid()))
+    user_id = (select auth.uid())
+    or (hidden = false and post_id in (select private.my_post_ids()))
   );
 
 drop policy if exists "comment as yourself" on public.post_comments;
@@ -775,7 +894,7 @@ create policy "comment as yourself" on public.post_comments
   for insert to authenticated
   with check (
     user_id = (select auth.uid())
-    and exists (select 1 from public.posts p where p.id = post_id)
+    and private.can_see_post(post_id)
   );
 
 drop policy if exists "delete your comment or one on your post" on public.post_comments;
@@ -783,13 +902,24 @@ create policy "delete your comment or one on your post" on public.post_comments
   for delete to authenticated
   using (
     user_id = (select auth.uid())
-    or exists (
-      select 1 from public.posts p
-      where p.id = post_id and p.user_id = (select auth.uid())
-    )
+    or post_id in (select private.my_post_ids())
   );
 
-revoke update on public.post_comments from anon, authenticated;
+create or replace function private.can_see_comment(p_comment uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select exists (
+    select 1 from public.post_comments c
+    where c.id = p_comment and (c.hidden = false or c.user_id = auth.uid()) and private.can_see_post(c.post_id)
+  );
+$$;
+
+revoke execute on function private.can_see_comment(uuid) from public;
+grant execute on function private.can_see_comment(uuid) to authenticated;
 
 create table if not exists public.comment_reports (
   comment_id uuid not null references public.post_comments (id) on delete cascade,
@@ -861,13 +991,183 @@ create policy "report a comment you can see" on public.comment_reports
   for insert to authenticated
   with check (
     reporter_id = (select auth.uid())
-    and exists (select 1 from public.post_comments c where c.id = comment_id)
+    and private.can_see_comment(comment_id)
   );
 
-revoke update, delete on public.comment_reports from anon, authenticated;
+-- Reading through functions ---------------------------------------------------
+-- The API (PostgREST) lets a caller join any two tables they can read that a foreign key connects, in
+-- both directions and as deep as they like: posts inside their author inside those posts, and so on. 30
+-- posts nested three deep came to 95 MB from one request, so a single account could use up the project's
+-- monthly traffic or memory in minutes. So signed-in users can't read posts or profiles as tables at all
+-- (the grants are under Hardening); they read them here. These return plain rows, which can't be joined to
+-- anything, and never more than 50 posts. They run with the owner's rights, past row-level security, so
+-- each one filters for the caller itself.
+
+-- The feed (you and your friends), or one person's posts with p_user; newest first.
+create or replace function public.feed_posts(p_user uuid default null, p_limit integer default 50)
+returns table (
+  id uuid,
+  user_id uuid,
+  local_session_id text,
+  total_s integer,
+  focus_pct integer,
+  pomodoros integer,
+  streak integer,
+  breakdown jsonb,
+  caption text,
+  started_at timestamptz,
+  created_at timestamptz,
+  username text
+)
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  -- Each author's newest posts come off posts_user_created_idx, so strangers' posts are never read.
+  select p.id, p.user_id, p.local_session_id, p.total_s, p.focus_pct, p.pomodoros, p.streak, p.breakdown,
+    p.caption, p.started_at, p.created_at, pr.username
+  from (select auth.uid() as id union select private.friend_ids()) a
+  join public.profiles pr on pr.id = a.id
+  cross join lateral (
+    select * from public.posts x where x.user_id = a.id
+    order by x.created_at desc limit least(greatest(coalesce(p_limit, 50), 1), 50)
+  ) p
+  where p_user is null or a.id = p_user
+  order by p.created_at desc, p.id
+  limit least(greatest(coalesce(p_limit, 50), 1), 50);
+$$;
+
+create or replace function public.get_post(p_post uuid)
+returns table (
+  id uuid,
+  user_id uuid,
+  local_session_id text,
+  total_s integer,
+  focus_pct integer,
+  pomodoros integer,
+  streak integer,
+  breakdown jsonb,
+  caption text,
+  started_at timestamptz,
+  created_at timestamptz,
+  username text
+)
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select p.id, p.user_id, p.local_session_id, p.total_s, p.focus_pct, p.pomodoros, p.streak, p.breakdown,
+    p.caption, p.started_at, p.created_at, pr.username
+  from public.posts p
+  join public.profiles pr on pr.id = p.user_id
+  where p.id = p_post and private.can_see_post(p_post);
+$$;
+
+create or replace function public.get_profile(p_user uuid)
+returns table (id uuid, username text)
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select p.id, p.username from public.profiles p where p.id = p_user and private.knows(p_user);
+$$;
+
+create or replace function public.list_friendships()
+returns table (
+  id uuid,
+  status text,
+  requester_id uuid,
+  addressee_id uuid,
+  requester_username text,
+  addressee_username text
+)
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select f.id, f.status, f.requester_id, f.addressee_id, r.username, a.username
+  from public.friendships f
+  join public.profiles r on r.id = f.requester_id
+  join public.profiles a on a.id = f.addressee_id
+  where f.requester_id = auth.uid() or f.addressee_id = auth.uid();
+$$;
+
+-- Reactions on up to 50 posts; ids past that, or of posts you can't see, are left out.
+create or replace function public.post_reactions_for(p_post_ids uuid[])
+returns table (post_id uuid, user_id uuid, emoji text)
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select r.post_id, r.user_id, r.emoji
+  from public.post_reactions r
+  where r.post_id in (select i.id from unnest(p_post_ids[1:50]) i (id) where private.can_see_post(i.id));
+$$;
+
+-- The newest 10 comments per post, plus the post's total, for up to 50 posts. A hidden comment shows only
+-- to its author, who can still delete it. A commenter you have no connection to has no username here.
+create or replace function public.recent_post_comments(p_post_ids uuid[])
+returns table (
+  id uuid,
+  post_id uuid,
+  user_id uuid,
+  body text,
+  hidden boolean,
+  created_at timestamptz,
+  username text,
+  comment_count integer
+)
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  with visible as (
+    select
+      c.id,
+      c.post_id,
+      c.user_id,
+      c.body,
+      c.hidden,
+      c.created_at,
+      count(*) over (partition by c.post_id)::integer as comment_count,
+      row_number() over (partition by c.post_id order by c.created_at desc, c.id) as rn
+    from public.post_comments c
+    where c.post_id in (select i.id from unnest(p_post_ids[1:50]) i (id) where private.can_see_post(i.id))
+      and (c.hidden = false or c.user_id = auth.uid())
+  )
+  select v.id, v.post_id, v.user_id, v.body, v.hidden, v.created_at, pr.username, v.comment_count
+  from visible v
+  left join public.profiles pr on pr.id = v.user_id and private.knows(v.user_id)
+  where v.rn <= 10
+  order by v.post_id, v.created_at, v.id;
+$$;
+
+revoke execute on function public.feed_posts(uuid, integer), public.get_post(uuid), public.get_profile(uuid),
+  public.list_friendships(), public.post_reactions_for(uuid[]), public.recent_post_comments(uuid[]) from public, anon;
+grant execute on function public.feed_posts(uuid, integer), public.get_post(uuid), public.get_profile(uuid),
+  public.list_friendships(), public.post_reactions_for(uuid[]), public.recent_post_comments(uuid[]) to authenticated;
 
 -- Hardening ------------------------------------------------------------------
 -- Supabase grants every table to anon too. Signed-out callers never need these, so take the grants
 -- away and RLS isn't the only wall if a policy is ever loosened by mistake.
 revoke all on public.profiles, public.friendships, public.posts, public.recovery_codes,
   public.post_reactions, public.post_comments, public.comment_reports from anon;
+
+-- Signed-in users get only what the app does directly, which leaves no foreign key between two tables with
+-- both ends readable, so the API has nothing to nest (schema.test.ts checks every foreign key). Before
+-- granting select on another column here, read "Reading through functions".
+revoke all on public.profiles, public.friendships, public.posts, public.post_reactions,
+  public.post_comments, public.comment_reports from authenticated;
+-- Only the status can change on update; the two ids are fixed once sent.
+grant select, insert, delete, update (status) on public.friendships to authenticated;
+-- The selectable columns are the ones a delete or update names its row by.
+grant insert, delete, select (user_id, local_session_id) on public.posts to authenticated;
+grant insert, delete, select (post_id, user_id), update (emoji) on public.post_reactions to authenticated;
+grant insert, delete, select (id) on public.post_comments to authenticated;
+grant insert on public.comment_reports to authenticated;

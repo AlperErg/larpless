@@ -113,6 +113,7 @@ const LIMIT_MESSAGES: Record<string, string> = {
   comment_limit: 'This post already has 20 comments.',
   'rate_limit:report': "You've sent a lot of reports. Try again later.",
   'rate_limit:recovery': 'Too many tries for this account. Try again in an hour.',
+  'rate_limit:recovery_all': "That code didn't match, and the server is limiting wrong codes right now. Check the code, or try again in an hour.",
   'rate_limit:recovery_code': "You've made a lot of recovery codes. Try again in an hour.",
 };
 
@@ -123,6 +124,14 @@ function serverError(error: { message: string }): SocialError {
     if (new RegExp(`${key}(?![a-z_])`).test(error.message)) return new SocialError(text);
   }
   return new SocialError(error.message);
+}
+
+/** As serverError(), for the functions the app reads through: a server without them has an older schema. */
+function readError(error: { message: string; code?: string }): SocialError {
+  if (error.code === MISSING_FUNCTION) {
+    return new SocialError('This Friends server needs an update. Its owner needs to run the latest supabase/schema.sql.');
+  }
+  return serverError(error);
 }
 
 export function normalizeUsername(raw: string): string {
@@ -323,10 +332,11 @@ export async function changePassword(client: SupabaseClient, password: string): 
 }
 
 export async function getProfile(client: SupabaseClient, userId: string): Promise<Profile> {
-  const { data, error } = await client.from('profiles').select('id, username').eq('id', userId).maybeSingle();
-  if (error) throw new SocialError(error.message);
-  if (!data) throw new SocialError('No profile found for this account. Has supabase/schema.sql been run?');
-  return data as Profile;
+  const { data, error } = await client.rpc('get_profile', { p_user: userId });
+  if (error) throw readError(error);
+  const profile = ((data ?? []) as Profile[])[0];
+  if (!profile) throw new SocialError('No profile found for this account. Has supabase/schema.sql been run?');
+  return profile;
 }
 
 // Friends --------------------------------------------------------------------
@@ -336,19 +346,17 @@ interface FriendshipRow {
   status: FriendshipStatus;
   requester_id: string;
   addressee_id: string;
-  requester: Profile | null;
-  addressee: Profile | null;
+  requester_username: string;
+  addressee_username: string;
 }
-
-const FRIENDSHIP_SELECT =
-  'id, status, requester_id, addressee_id, requester:profiles!friendships_requester_id_fkey(id, username), addressee:profiles!friendships_addressee_id_fkey(id, username)';
 
 export function splitFriendships(rows: FriendshipRow[], myId: string): FriendLists {
   const lists: FriendLists = { friends: [], incoming: [], outgoing: [] };
   for (const r of rows) {
     const outgoing = r.requester_id === myId;
-    const other = outgoing ? r.addressee : r.requester;
-    if (!other) continue;
+    const other: Profile = outgoing
+      ? { id: r.addressee_id, username: r.addressee_username }
+      : { id: r.requester_id, username: r.requester_username };
     const f: Friendship = { id: r.id, status: r.status, direction: outgoing ? 'outgoing' : 'incoming', other };
     if (r.status === 'accepted') lists.friends.push(f);
     else (outgoing ? lists.outgoing : lists.incoming).push(f);
@@ -361,9 +369,9 @@ export function splitFriendships(rows: FriendshipRow[], myId: string): FriendLis
 }
 
 export async function listFriendships(client: SupabaseClient, myId: string): Promise<FriendLists> {
-  const { data, error } = await client.from('friendships').select(FRIENDSHIP_SELECT);
-  if (error) throw new SocialError(error.message);
-  return splitFriendships((data ?? []) as unknown as FriendshipRow[], myId);
+  const { data, error } = await client.rpc('list_friendships');
+  if (error) throw readError(error);
+  return splitFriendships((data ?? []) as FriendshipRow[], myId);
 }
 
 /** Sends a request, or accepts theirs if they already asked you. Returns what happened. */
@@ -374,12 +382,12 @@ export async function sendFriendRequest(
 ): Promise<'sent' | 'accepted'> {
   const username = normalizeUsername(rawUsername);
   if (!username) throw new SocialError('Enter a username.');
-  // Profiles of strangers aren't readable (#6); find_profile() matches one exact username.
+  // Profiles of strangers aren't readable (#6); find_profile() matches one exact username. It answers only
+  // once start_lookup() has counted the lookup, in a request of its own so that the count can't be undone.
+  const counted = await client.rpc('start_lookup', { p_username: username });
+  if (counted.error) throw readError(counted.error);
   const { data: found, error: findError } = await client.rpc('find_profile', { p_username: username });
-  if (findError) {
-    if (findError.code === MISSING_FUNCTION) throw new SocialError("This Supabase project can't look up usernames yet. Run the latest supabase/schema.sql.");
-    throw serverError(findError);
-  }
+  if (findError) throw readError(findError);
   const target = (Array.isArray(found) ? found[0] : null) as Profile | null | undefined;
   if (!target) throw new SocialError(`No one is called @${username}.`);
   if (target.id === myId) throw new SocialError("That's you.");
@@ -431,7 +439,7 @@ interface PostRow {
   caption: string | null;
   started_at: string;
   created_at: string;
-  profiles: { username: string } | null;
+  username: string;
 }
 
 export function postPayload(myId: string, input: PublishInput) {
@@ -491,7 +499,7 @@ export function toFeedPost(r: PostRow): FeedPost {
   return {
     id: r.id,
     userId: r.user_id,
-    username: r.profiles?.username ?? 'unknown',
+    username: r.username ?? 'unknown',
     localSessionId: r.local_session_id,
     totalS: r.total_s,
     focusPct: r.focus_pct,
@@ -508,36 +516,28 @@ export function toFeedPost(r: PostRow): FeedPost {
   };
 }
 
-const POST_SELECT = '*, profiles(username)';
+// Posts and profiles are read through functions, never as tables: schema.sql, "Reading through functions".
 
-/** You and your accepted friends, newest first (RLS does the filtering). */
+/** You and your accepted friends, newest first (the server does the filtering, and sends 50 at most). */
 export async function fetchFeed(client: SupabaseClient, limit = 50, myId?: string): Promise<FeedPost[]> {
-  const { data, error } = await client
-    .from('posts')
-    .select(POST_SELECT)
-    .order('created_at', { ascending: false })
-    .limit(limit);
-  if (error) throw new SocialError(error.message);
-  return hydratePosts(client, ((data ?? []) as unknown as PostRow[]).map(toFeedPost), myId);
+  const { data, error } = await client.rpc('feed_posts', { p_limit: limit });
+  if (error) throw readError(error);
+  return hydratePosts(client, ((data ?? []) as PostRow[]).map(toFeedPost), myId);
 }
 
-/** One friend's shared sessions, newest first. RLS hides anyone who isn't you or an accepted friend. */
+/** One friend's shared sessions, newest first. Empty for anyone who isn't you or an accepted friend. */
 export async function fetchUserPosts(client: SupabaseClient, userId: string, myId?: string, limit = 50): Promise<FeedPost[]> {
-  const { data, error } = await client
-    .from('posts')
-    .select(POST_SELECT)
-    .eq('user_id', userId)
-    .order('created_at', { ascending: false })
-    .limit(limit);
-  if (error) throw new SocialError(error.message);
-  return hydratePosts(client, ((data ?? []) as unknown as PostRow[]).map(toFeedPost), myId);
+  const { data, error } = await client.rpc('feed_posts', { p_user: userId, p_limit: limit });
+  if (error) throw readError(error);
+  return hydratePosts(client, ((data ?? []) as PostRow[]).map(toFeedPost), myId);
 }
 
 export async function fetchPost(client: SupabaseClient, postId: string, myId?: string): Promise<FeedPost> {
-  const { data, error } = await client.from('posts').select(POST_SELECT).eq('id', postId).maybeSingle();
-  if (error) throw new SocialError(error.message);
-  if (!data) throw new SocialError('That session is no longer shared.');
-  const [post] = await hydratePosts(client, [toFeedPost(data as unknown as PostRow)], myId);
+  const { data, error } = await client.rpc('get_post', { p_post: postId });
+  if (error) throw readError(error);
+  const row = ((data ?? []) as PostRow[])[0];
+  if (!row) throw new SocialError('That session is no longer shared.');
+  const [post] = await hydratePosts(client, [toFeedPost(row)], myId);
   return post;
 }
 
@@ -569,12 +569,12 @@ interface CommentRow {
   comment_count: number;
 }
 
-/** Adds reactions and the newest comments. An older schema without those tables leaves the posts unchanged. */
+/** Adds reactions and the newest comments. If either can't be read, the posts are shown without them. */
 async function hydratePosts(client: SupabaseClient, posts: FeedPost[], myId?: string): Promise<FeedPost[]> {
   if (!posts.length) return posts;
   const ids = posts.map((p) => p.id);
   const [reactions, comments] = await Promise.all([
-    client.from('post_reactions').select('post_id, user_id, emoji').in('post_id', ids),
+    client.rpc('post_reactions_for', { p_post_ids: ids }),
     client.rpc('recent_post_comments', { p_post_ids: ids }),
   ]);
   if (reactions.error || comments.error) return posts;
