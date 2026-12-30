@@ -18,7 +18,7 @@ export const config = {
    * by design (row-level security protects the data), so it can live here. Never a secret key (sb_secret_…):
    * those bypass row-level security, and the app refuses them. Both empty: no hosted server in this build.
    */
-  HOSTED_SUPABASE: { url: '', publishableKey: '' },
+  HOSTED_SUPABASE: { url: 'https://eytnhyxsyyvwyfhfzzis.supabase.co', publishableKey: 'sb_publishable_qt115bMdmMkBYayQzVUeTQ_rJaxceBf' },
 };
 
 /**
