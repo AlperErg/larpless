@@ -620,8 +620,12 @@ export async function setReaction(
     return;
   }
   if (!isReaction(emoji)) throw new SocialError('That reaction is not allowed.');
-  const { error } = await client.from('post_reactions').upsert({ post_id: postId, user_id: myId, emoji });
-  if (error) throw serverError(error);
+  // Not an upsert: that sets every column it sends, and signed-in users may only update the emoji.
+  const { error } = await client.from('post_reactions').insert({ post_id: postId, user_id: myId, emoji });
+  if (!error) return;
+  if (error.code !== UNIQUE_VIOLATION) throw serverError(error);
+  const changed = await client.from('post_reactions').update({ emoji }).eq('post_id', postId).eq('user_id', myId);
+  if (changed.error) throw serverError(changed.error);
 }
 
 export async function addComment(client: SupabaseClient, myId: string, postId: string, raw: string): Promise<void> {

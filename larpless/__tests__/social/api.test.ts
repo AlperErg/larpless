@@ -458,12 +458,19 @@ describe('reactions and comments', () => {
     expect(api.commentProblem('Nice session')).toBeNull();
   });
 
-  it('setReaction upserts or clears your emoji', async () => {
-    const f = fakeSupabase();
+  it('setReaction adds, changes or clears your emoji', async () => {
+    const f = fakeSupabase({ post_reactions: [{ data: null }, { error: { message: 'duplicate key', code: '23505' } }, { data: null }, { data: null }] });
     await api.setReaction(f.client, ME, 'p1', '🔥');
-    expect(f.opsFor('post_reactions')[0][0]).toBe('upsert');
+    expect(f.opsFor('post_reactions')).toEqual([['insert', [{ post_id: 'p1', user_id: ME, emoji: '🔥' }]]]);
+    await api.setReaction(f.client, ME, 'p1', '👍');
+    // Only the emoji: updating post_id or user_id is refused by the schema's grants.
+    expect(f.opsFor('post_reactions', 2)).toEqual([
+      ['update', [{ emoji: '👍' }]],
+      ['eq', ['post_id', 'p1']],
+      ['eq', ['user_id', ME]],
+    ]);
     await api.setReaction(f.client, ME, 'p1', null);
-    expect(f.opsFor('post_reactions', 1)).toEqual([
+    expect(f.opsFor('post_reactions', 3)).toEqual([
       ['delete', []],
       ['eq', ['post_id', 'p1']],
       ['eq', ['user_id', ME]],

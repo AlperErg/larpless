@@ -466,6 +466,25 @@ describe('reactions and comments (#108)', () => {
     await expect(insertAs('carol', 'post_comments', { post_id: id, user_id: ids.carol, body: 'Hi' })).rejects.toMatchObject({ code: '42501' });
   });
 
+  it('lets you change only the emoji of your reaction', async () => {
+    await seedPost('alice');
+    const id = await postId('alice');
+    await insertAs('alice', 'post_reactions', { post_id: id, user_id: ids.alice, emoji: '🔥' });
+    await as('alice', "update public.post_reactions set emoji = '👍' where post_id = $1 and user_id = $2", [id, ids.alice]);
+    expect((await as<{ emoji: string }>('alice', 'select emoji from public.post_reactions')).rows).toEqual([{ emoji: '👍' }]);
+    await expect(as('alice', 'update public.post_reactions set user_id = user_id')).rejects.toMatchObject({ code: '42501' });
+  });
+
+  it('adds no second path from posts to profiles, which would make the feed query ambiguous', async () => {
+    // PostgREST treats a table as a many-to-many join when foreign keys to both sides are in its primary key.
+    const joins = await db.query<{ name: string }>(`
+      select c.relname as name from pg_class c
+      join pg_constraint pk on pk.conrelid = c.oid and pk.contype = 'p'
+      join pg_constraint a on a.conrelid = c.oid and a.contype = 'f' and a.confrelid = 'public.posts'::regclass and a.conkey <@ pk.conkey
+      join pg_constraint b on b.conrelid = c.oid and b.contype = 'f' and b.confrelid = 'public.profiles'::regclass and b.conkey <@ pk.conkey`);
+    expect(joins.rows).toEqual([]);
+  });
+
   it('refuses a blocked comment, a link, and reacting as someone else', async () => {
     await seedPost('alice');
     const id = await postId('alice');

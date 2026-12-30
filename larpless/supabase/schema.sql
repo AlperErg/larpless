@@ -593,9 +593,12 @@ create policy "delete your own posts" on public.posts
 -- Reactions and comments (#108) ----------------------------------------------
 -- Visible to the same people who can see the post: selecting from posts applies that table's RLS.
 
+-- user_id references auth.users, not profiles (the ids and the cascade are the same): with both foreign
+-- keys in the primary key, PostgREST would read this table as a many-to-many between posts and profiles,
+-- and the feed's posts?select=*,profiles(username) would fail as ambiguous (300, PGRST201) in every app.
 create table if not exists public.post_reactions (
   post_id uuid not null references public.posts (id) on delete cascade,
-  user_id uuid not null references public.profiles (id) on delete cascade,
+  user_id uuid not null references auth.users (id) on delete cascade,
   emoji text not null check (emoji in ('👍', '🔥', '🎉', '❤️', '👏')),
   created_at timestamptz not null default now(),
   primary key (post_id, user_id)
