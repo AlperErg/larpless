@@ -406,6 +406,134 @@ describe('posts', () => {
   });
 });
 
+describe('friend profiles', () => {
+  const row = {
+    id: 'p1',
+    user_id: THEM,
+    local_session_id: 's9',
+    total_s: 1800,
+    focus_pct: 70,
+    pomodoros: 1,
+    streak: 4,
+    breakdown: [{ label: 'Maths', color: 'blue', seconds: 1200, pct: 70 }],
+    caption: null,
+    started_at: '2026-10-09T13:00:00Z',
+    created_at: '2026-10-09T13:30:00Z',
+    profiles: { username: 'them' },
+  };
+
+  it('lists one user’s posts and totals their shared time', async () => {
+    const f = fakeSupabase({
+      profiles: [{ data: { id: THEM, username: 'them' } }],
+      posts: [{ data: [row, { ...row, id: 'p0', total_s: 600, streak: 3 }] }],
+      post_reactions: [{ data: [] }],
+      'rpc:recent_post_comments': [{ data: [] }],
+    });
+    const profile = await api.fetchFriendProfile(f.client, THEM, ME);
+    expect(profile.profile).toEqual({ id: THEM, username: 'them' });
+    expect(profile.posts.map((p) => p.id)).toEqual(['p1', 'p0']);
+    expect(profile.streak).toBe(4);
+    expect(profile.totalS).toBe(2400);
+    expect(f.opsFor('posts')).toContainEqual(['eq', ['user_id', THEM]]);
+  });
+
+  it('fetchUserPosts asks only for that user', async () => {
+    const f = fakeSupabase({ posts: [{ data: [row] }], post_reactions: [{ data: [] }], 'rpc:recent_post_comments': [{ data: [] }] });
+    await api.fetchUserPosts(f.client, THEM);
+    expect(f.opsFor('posts')).toEqual([
+      ['select', ['*, profiles(username)']],
+      ['eq', ['user_id', THEM]],
+      ['order', ['created_at', { ascending: false }]],
+      ['limit', [50]],
+    ]);
+  });
+});
+
+describe('reactions and comments', () => {
+  it('commentProblem rejects empty, long, linked and blocked text', () => {
+    expect(api.commentProblem('  ')).toBe('Write a comment first.');
+    expect(api.commentProblem('x'.repeat(api.MAX_COMMENT + 1))).toMatch(/at most/);
+    expect(api.commentProblem('see https://example.com')).toMatch(/links/);
+    expect(api.commentProblem('please kys')).toMatch(/not allowed/);
+    expect(api.commentProblem('Nice session')).toBeNull();
+  });
+
+  it('setReaction adds, changes or clears your emoji', async () => {
+    const f = fakeSupabase({ post_reactions: [{ data: null }, { error: { message: 'duplicate key', code: '23505' } }, { data: null }, { data: null }] });
+    await api.setReaction(f.client, ME, 'p1', '🔥');
+    expect(f.opsFor('post_reactions')).toEqual([['insert', [{ post_id: 'p1', user_id: ME, emoji: '🔥' }]]]);
+    await api.setReaction(f.client, ME, 'p1', '👍');
+    // Only the emoji: updating post_id or user_id is refused by the schema's grants.
+    expect(f.opsFor('post_reactions', 2)).toEqual([
+      ['update', [{ emoji: '👍' }]],
+      ['eq', ['post_id', 'p1']],
+      ['eq', ['user_id', ME]],
+    ]);
+    await api.setReaction(f.client, ME, 'p1', null);
+    expect(f.opsFor('post_reactions', 3)).toEqual([
+      ['delete', []],
+      ['eq', ['post_id', 'p1']],
+      ['eq', ['user_id', ME]],
+    ]);
+  });
+
+  it('addComment checks the text before the round trip', async () => {
+    const f = fakeSupabase();
+    await expect(api.addComment(f.client, ME, 'p1', '   ')).rejects.toThrow('Write a comment first.');
+    expect(f.calls).toHaveLength(0);
+    await api.addComment(f.client, ME, 'p1', '  Well done  ');
+    expect(f.opsFor('post_comments')).toEqual([['insert', [{ post_id: 'p1', user_id: ME, body: 'Well done' }]]]);
+  });
+
+  it('hydrates reactions and the newest comments onto a feed post', async () => {
+    const f = fakeSupabase({
+      posts: [
+        {
+          data: [
+            {
+              id: 'p1',
+              user_id: THEM,
+              local_session_id: 's9',
+              total_s: 1800,
+              focus_pct: 70,
+              pomodoros: 1,
+              streak: 2,
+              breakdown: [],
+              caption: null,
+              started_at: '2026-10-09T13:00:00Z',
+              created_at: '2026-10-09T13:30:00Z',
+              profiles: { username: 'them' },
+            },
+          ],
+        },
+      ],
+      post_reactions: [{ data: [{ post_id: 'p1', user_id: ME, emoji: '🔥' }, { post_id: 'p1', user_id: THEM, emoji: '🔥' }] }],
+      'rpc:recent_post_comments': [
+        {
+          data: [
+            {
+              id: 'c1',
+              post_id: 'p1',
+              user_id: THEM,
+              body: 'Thanks',
+              hidden: false,
+              created_at: '2026-10-09T14:00:00Z',
+              username: 'them',
+              comment_count: 12,
+            },
+          ],
+        },
+      ],
+    });
+    const [post] = await api.fetchFeed(f.client, 50, ME);
+    expect(post.reactions).toEqual([{ emoji: '🔥', count: 2 }]);
+    expect(post.myReaction).toBe('🔥');
+    expect(post.comments).toEqual([expect.objectContaining({ id: 'c1', body: 'Thanks', username: 'them' })]);
+    expect(post.commentCount).toBe(12);
+    expect(f.rpc).toHaveBeenCalledWith('recent_post_comments', { p_post_ids: ['p1'] });
+  });
+});
+
 describe('deleting a post', () => {
   it('deletes only my post of that session', async () => {
     const f = fakeSupabase();

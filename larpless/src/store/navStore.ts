@@ -17,6 +17,9 @@ export type Route =
 
 export interface NavParams {
   sessionId?: string;
+  /** Friend (or your own) profile, and optionally one shared session on it (#20). */
+  userId?: string;
+  postId?: string;
   /** Signed-out Friends screen. Cleared once an account is signed in. */
   auth?: 'signIn' | 'signUp' | 'reset';
 }

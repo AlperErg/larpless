@@ -118,7 +118,9 @@ afterAll(async () => {
 });
 
 beforeEach(async () => {
-  await db.exec('delete from public.posts; delete from public.friendships; delete from public.rate_events; delete from public.recovery_codes; delete from public.recovery_attempts;');
+  await db.exec(
+    'delete from public.comment_reports; delete from public.post_comments; delete from public.post_reactions; delete from public.posts; delete from public.friendships; delete from public.rate_events; delete from public.recovery_codes; delete from public.recovery_attempts;',
+  );
 });
 
 const usernamesVisibleTo = async (who: Who) =>
@@ -441,6 +443,100 @@ describe('posts', () => {
       'total_s',
       'user_id',
     ]);
+  });
+});
+
+describe('reactions and comments (#108)', () => {
+  async function postId(user: User, sessionId = 'sess_1') {
+    const res = await db.query<{ id: string }>('select id from public.posts where user_id = $1 and local_session_id = $2', [ids[user], sessionId]);
+    return res.rows[0].id;
+  }
+
+  it('friends can react and comment; strangers cannot see or write either', async () => {
+    await seedFriendship('alice', 'bob', 'accepted');
+    await seedPost('alice');
+    const id = await postId('alice');
+    await insertAs('bob', 'post_reactions', { post_id: id, user_id: ids.bob, emoji: '🔥' });
+    await insertAs('bob', 'post_comments', { post_id: id, user_id: ids.bob, body: 'Nice work' });
+    expect((await as<{ emoji: string }>('alice', 'select emoji from public.post_reactions')).rows).toEqual([{ emoji: '🔥' }]);
+    expect((await as<{ body: string }>('alice', 'select body from public.post_comments')).rows).toEqual([{ body: 'Nice work' }]);
+    expect((await as('carol', 'select * from public.post_reactions')).rows).toEqual([]);
+    expect((await as('carol', 'select * from public.post_comments')).rows).toEqual([]);
+    await expect(insertAs('carol', 'post_reactions', { post_id: id, user_id: ids.carol, emoji: '👍' })).rejects.toMatchObject({ code: '42501' });
+    await expect(insertAs('carol', 'post_comments', { post_id: id, user_id: ids.carol, body: 'Hi' })).rejects.toMatchObject({ code: '42501' });
+  });
+
+  it('lets you change only the emoji of your reaction', async () => {
+    await seedPost('alice');
+    const id = await postId('alice');
+    await insertAs('alice', 'post_reactions', { post_id: id, user_id: ids.alice, emoji: '🔥' });
+    await as('alice', "update public.post_reactions set emoji = '👍' where post_id = $1 and user_id = $2", [id, ids.alice]);
+    expect((await as<{ emoji: string }>('alice', 'select emoji from public.post_reactions')).rows).toEqual([{ emoji: '👍' }]);
+    await expect(as('alice', 'update public.post_reactions set user_id = user_id')).rejects.toMatchObject({ code: '42501' });
+  });
+
+  it('adds no second path from posts to profiles, which would make the feed query ambiguous', async () => {
+    // PostgREST treats a table as a many-to-many join when foreign keys to both sides are in its primary key.
+    const joins = await db.query<{ name: string }>(`
+      select c.relname as name from pg_class c
+      join pg_constraint pk on pk.conrelid = c.oid and pk.contype = 'p'
+      join pg_constraint a on a.conrelid = c.oid and a.contype = 'f' and a.confrelid = 'public.posts'::regclass and a.conkey <@ pk.conkey
+      join pg_constraint b on b.conrelid = c.oid and b.contype = 'f' and b.confrelid = 'public.profiles'::regclass and b.conkey <@ pk.conkey`);
+    expect(joins.rows).toEqual([]);
+  });
+
+  it('refuses a blocked comment, a link, and reacting as someone else', async () => {
+    await seedPost('alice');
+    const id = await postId('alice');
+    await expect(insertAs('alice', 'post_comments', { post_id: id, user_id: ids.alice, body: 'see https://spam.test' })).rejects.toMatchObject({
+      code: '23514',
+    });
+    await expect(insertAs('alice', 'post_comments', { post_id: id, user_id: ids.alice, body: 'please kys' })).rejects.toMatchObject({ code: '23514' });
+    await expect(insertAs('alice', 'post_reactions', { post_id: id, user_id: ids.bob, emoji: '👍' })).rejects.toMatchObject({ code: '42501' });
+  });
+
+  it('hides a comment after three reports, and keeps the reports private', async () => {
+    await seedFriendship('alice', 'bob', 'accepted');
+    await seedFriendship('alice', 'carol', 'accepted');
+    await seedPost('alice');
+    const pid = await postId('alice');
+    await insertAs('alice', 'post_comments', { post_id: pid, user_id: ids.alice, body: 'Hello friends' });
+    const cid = (await db.query<{ id: string }>('select id from public.post_comments')).rows[0].id;
+    await expect(insertAs('alice', 'comment_reports', { comment_id: cid, reporter_id: ids.alice })).rejects.toMatchObject({
+      message: expect.stringContaining('cannot report your own comment'),
+    });
+    await insertAs('bob', 'comment_reports', { comment_id: cid, reporter_id: ids.bob });
+    await insertAs('carol', 'comment_reports', { comment_id: cid, reporter_id: ids.carol });
+    expect((await as<{ body: string }>('bob', 'select body from public.post_comments')).rows).toEqual([{ body: 'Hello friends' }]);
+    // A third reporter: bob already reported, so seed a third friend.
+    const dave = await signUp('dave_r');
+    await db.query('insert into public.friendships (requester_id, addressee_id, status) values ($1, $2, $3)', [ids.alice, dave, 'accepted']);
+    await db.as('authenticated', dave, 'insert into public.comment_reports (comment_id, reporter_id) values ($1, $2)', [cid, dave]);
+    expect((await as('bob', 'select body from public.post_comments')).rows).toEqual([]);
+    expect((await as<{ hidden: boolean }>('alice', 'select hidden from public.post_comments')).rows).toEqual([{ hidden: true }]);
+    expect((await as('bob', 'select * from public.comment_reports')).rows).toHaveLength(1);
+    await db.query('delete from auth.users where id = $1', [dave]);
+  });
+
+  it('returns only the 10 newest comments, and refuses a 21st', async () => {
+    await seedFriendship('alice', 'bob', 'accepted');
+    await seedPost('alice');
+    const pid = await postId('alice');
+    for (let i = 1; i <= 20; i++) {
+      await insertAs('alice', 'post_comments', { post_id: pid, user_id: ids.alice, body: `Comment ${i}` });
+    }
+    await expect(insertAs('bob', 'post_comments', { post_id: pid, user_id: ids.bob, body: 'One too many' })).rejects.toMatchObject({
+      message: expect.stringContaining('comment_limit'),
+    });
+    const recent = await as<{ body: string; comment_count: number }>(
+      'bob',
+      'select body, comment_count from public.recent_post_comments($1::uuid[])',
+      [[pid]],
+    );
+    expect(recent.rows).toHaveLength(10);
+    expect(recent.rows.map((r) => r.body)).toEqual(Array.from({ length: 10 }, (_, i) => `Comment ${i + 11}`));
+    expect(recent.rows.every((r) => r.comment_count === 20)).toBe(true);
+    expect((await as('carol', 'select * from public.recent_post_comments($1::uuid[])', [[pid]])).rows).toEqual([]);
   });
 });
 

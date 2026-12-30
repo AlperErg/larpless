@@ -1,4 +1,4 @@
--- LarpLess social schema: profiles, friendships, posts.
+-- LarpLess social schema: profiles, friendships, posts, reactions and comments.
 -- Paste into the Supabase SQL editor and run. Safe to re-run.
 -- Also turn off Authentication > Sign In / Providers > Email > "Confirm email":
 -- accounts use <username>@larpless.local addresses that can't receive mail.
@@ -590,7 +590,284 @@ create policy "delete your own posts" on public.posts
   for delete to authenticated
   using (user_id = (select auth.uid()));
 
+-- Reactions and comments (#108) ----------------------------------------------
+-- Visible to the same people who can see the post: selecting from posts applies that table's RLS.
+
+-- user_id references auth.users, not profiles (the ids and the cascade are the same): with both foreign
+-- keys in the primary key, PostgREST would read this table as a many-to-many between posts and profiles,
+-- and the feed's posts?select=*,profiles(username) would fail as ambiguous (300, PGRST201) in every app.
+create table if not exists public.post_reactions (
+  post_id uuid not null references public.posts (id) on delete cascade,
+  user_id uuid not null references auth.users (id) on delete cascade,
+  emoji text not null check (emoji in ('👍', '🔥', '🎉', '❤️', '👏')),
+  created_at timestamptz not null default now(),
+  primary key (post_id, user_id)
+);
+
+alter table public.post_reactions enable row level security;
+
+create index if not exists post_reactions_post_idx on public.post_reactions (post_id);
+
+drop policy if exists "reactions visible with the post" on public.post_reactions;
+create policy "reactions visible with the post" on public.post_reactions
+  for select to authenticated
+  using (exists (select 1 from public.posts p where p.id = post_id));
+
+drop policy if exists "react as yourself" on public.post_reactions;
+create policy "react as yourself" on public.post_reactions
+  for insert to authenticated
+  with check (
+    user_id = (select auth.uid())
+    and exists (select 1 from public.posts p where p.id = post_id)
+  );
+
+drop policy if exists "change your own reaction" on public.post_reactions;
+create policy "change your own reaction" on public.post_reactions
+  for update to authenticated
+  using (user_id = (select auth.uid()))
+  with check (
+    user_id = (select auth.uid())
+    and exists (select 1 from public.posts p where p.id = post_id)
+  );
+
+drop policy if exists "remove your own reaction" on public.post_reactions;
+create policy "remove your own reaction" on public.post_reactions
+  for delete to authenticated
+  using (user_id = (select auth.uid()));
+
+revoke update on public.post_reactions from anon, authenticated;
+grant update (emoji) on public.post_reactions to authenticated;
+
+create or replace function public.stamp_reaction()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  new.created_at := now();
+  return new;
+end;
+$$;
+
+revoke execute on function public.stamp_reaction() from public, anon, authenticated;
+
+drop trigger if exists post_reactions_stamp on public.post_reactions;
+create trigger post_reactions_stamp
+  before insert or update on public.post_reactions
+  for each row execute function public.stamp_reaction();
+
+-- Comment text: length, no links, and a short harassment list. Reports cover the rest.
+-- Keep in sync with src/social/moderation.ts commentProblem().
+create or replace function public.valid_comment(body text)
+returns boolean
+language sql
+immutable
+set search_path = ''
+as $$
+  select body is not null
+    and body = trim(body)
+    and char_length(body) between 1 and 280
+    and body !~* 'https?://|www\.'
+    and body !~* '\mkill yourself\M'
+    and body !~* '\mkys\M'
+    and body !~* '\mgo die\M'
+$$;
+
+revoke execute on function public.valid_comment(text) from public, anon;
+grant execute on function public.valid_comment(text) to authenticated;
+
+create table if not exists public.post_comments (
+  id uuid primary key default gen_random_uuid(),
+  post_id uuid not null references public.posts (id) on delete cascade,
+  user_id uuid not null references public.profiles (id) on delete cascade,
+  body text not null,
+  hidden boolean not null default false,
+  created_at timestamptz not null default now()
+);
+
+alter table public.post_comments drop constraint if exists post_comments_valid;
+alter table public.post_comments add constraint post_comments_valid check (public.valid_comment(body));
+
+alter table public.post_comments enable row level security;
+
+create index if not exists post_comments_post_created_idx on public.post_comments (post_id, created_at);
+
+create or replace function public.limit_comments()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  perform public.check_rate('comment', 30, 80);
+  -- One insert per post at a time, so two comments cannot both pass a count of 19.
+  perform pg_advisory_xact_lock(hashtextextended(new.post_id::text, 1));
+  if (select count(*) from public.post_comments c where c.post_id = new.post_id) >= 20 then
+    raise exception 'comment_limit' using errcode = 'P0001';
+  end if;
+  new.body := trim(new.body);
+  new.hidden := false;
+  new.created_at := now();
+  return new;
+end;
+$$;
+
+-- Feed helper: the newest 10 comments per post, plus the post's total. Security invoker, so RLS applies.
+create or replace function public.recent_post_comments(p_post_ids uuid[])
+returns table (
+  id uuid,
+  post_id uuid,
+  user_id uuid,
+  body text,
+  hidden boolean,
+  created_at timestamptz,
+  username text,
+  comment_count integer
+)
+language sql
+stable
+security invoker
+set search_path = ''
+as $$
+  with visible as (
+    select
+      c.id,
+      c.post_id,
+      c.user_id,
+      c.body,
+      c.hidden,
+      c.created_at,
+      pr.username,
+      count(*) over (partition by c.post_id)::integer as comment_count,
+      row_number() over (partition by c.post_id order by c.created_at desc) as rn
+    from public.post_comments c
+    left join public.profiles pr on pr.id = c.user_id
+    where c.post_id = any (p_post_ids)
+  )
+  select v.id, v.post_id, v.user_id, v.body, v.hidden, v.created_at, v.username, v.comment_count
+  from visible v
+  where v.rn <= 10
+  order by v.post_id, v.created_at;
+$$;
+
+revoke execute on function public.recent_post_comments(uuid[]) from public, anon;
+grant execute on function public.recent_post_comments(uuid[]) to authenticated;
+
+revoke execute on function public.limit_comments() from public, anon, authenticated;
+
+drop trigger if exists post_comments_rate_limit on public.post_comments;
+create trigger post_comments_rate_limit
+  before insert on public.post_comments
+  for each row execute function public.limit_comments();
+
+-- Hidden comments stay visible to their author, so they can still delete them.
+drop policy if exists "comments visible with the post" on public.post_comments;
+create policy "comments visible with the post" on public.post_comments
+  for select to authenticated
+  using (
+    exists (select 1 from public.posts p where p.id = post_id)
+    and (hidden = false or user_id = (select auth.uid()))
+  );
+
+drop policy if exists "comment as yourself" on public.post_comments;
+create policy "comment as yourself" on public.post_comments
+  for insert to authenticated
+  with check (
+    user_id = (select auth.uid())
+    and exists (select 1 from public.posts p where p.id = post_id)
+  );
+
+drop policy if exists "delete your comment or one on your post" on public.post_comments;
+create policy "delete your comment or one on your post" on public.post_comments
+  for delete to authenticated
+  using (
+    user_id = (select auth.uid())
+    or exists (
+      select 1 from public.posts p
+      where p.id = post_id and p.user_id = (select auth.uid())
+    )
+  );
+
+revoke update on public.post_comments from anon, authenticated;
+
+create table if not exists public.comment_reports (
+  comment_id uuid not null references public.post_comments (id) on delete cascade,
+  reporter_id uuid not null references public.profiles (id) on delete cascade,
+  created_at timestamptz not null default now(),
+  primary key (comment_id, reporter_id)
+);
+
+alter table public.comment_reports enable row level security;
+
+create or replace function public.limit_comment_reports()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  author uuid;
+begin
+  perform public.check_rate('report', 10, 20);
+  select c.user_id into author from public.post_comments c where c.id = new.comment_id;
+  if author is null then
+    raise exception 'no such comment' using errcode = 'P0001';
+  end if;
+  if author = new.reporter_id then
+    raise exception 'cannot report your own comment' using errcode = 'P0001';
+  end if;
+  new.created_at := now();
+  return new;
+end;
+$$;
+
+revoke execute on function public.limit_comment_reports() from public, anon, authenticated;
+
+drop trigger if exists comment_reports_rate_limit on public.comment_reports;
+create trigger comment_reports_rate_limit
+  before insert on public.comment_reports
+  for each row execute function public.limit_comment_reports();
+
+-- After enough distinct reports, hide the comment. The reporter list stays private.
+create or replace function public.hide_reported_comment()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if (select count(*) from public.comment_reports r where r.comment_id = new.comment_id) >= 3 then
+    update public.post_comments set hidden = true where id = new.comment_id;
+  end if;
+  return new;
+end;
+$$;
+
+revoke execute on function public.hide_reported_comment() from public, anon, authenticated;
+
+drop trigger if exists comment_reports_hide on public.comment_reports;
+create trigger comment_reports_hide
+  after insert on public.comment_reports
+  for each row execute function public.hide_reported_comment();
+
+drop policy if exists "see your own reports" on public.comment_reports;
+create policy "see your own reports" on public.comment_reports
+  for select to authenticated
+  using (reporter_id = (select auth.uid()));
+
+drop policy if exists "report a comment you can see" on public.comment_reports;
+create policy "report a comment you can see" on public.comment_reports
+  for insert to authenticated
+  with check (
+    reporter_id = (select auth.uid())
+    and exists (select 1 from public.post_comments c where c.id = comment_id)
+  );
+
+revoke update, delete on public.comment_reports from anon, authenticated;
+
 -- Hardening ------------------------------------------------------------------
 -- Supabase grants every table to anon too. Signed-out callers never need these, so take the grants
 -- away and RLS isn't the only wall if a policy is ever loosened by mistake.
-revoke all on public.profiles, public.friendships, public.posts, public.recovery_codes from anon;
+revoke all on public.profiles, public.friendships, public.posts, public.recovery_codes,
+  public.post_reactions, public.post_comments, public.comment_reports from anon;

@@ -146,7 +146,7 @@ export function SettingsPage() {
       <SectionTitle>Friends</SectionTitle>
       <Row
         label="Friends"
-        hint={`Off by default, and then nothing leaves this ${DEVICE}. Turned on, the Friends server stores your username, your friends and the stats of sessions you choose to share. Never screenshots, window titles or app names.`}>
+        hint={`Off by default, and then nothing leaves this ${DEVICE}. Turned on, the Friends server stores your username, your friends, the stats of sessions you choose to share, and reactions and comments on those posts. Never screenshots, window titles or app names.`}>
         <Switch testID="settings-friends-enabled" accessibilityLabel="Friends" value={s.friendsEnabled} onChange={(v) => update({ friendsEnabled: v })} />
       </Row>
       <Row
@@ -618,7 +618,7 @@ function DeleteAccountRow() {
   return (
     <Row
       label="Delete account"
-      hint={`Deletes your username, friends and every session you posted. History on this ${DEVICE} stays.`}>
+      hint={`Deletes your username, friends, sessions you posted, and your reactions and comments. History on this ${DEVICE} stays.`}>
       {confirming ? (
         <View style={styles.inline}>
           <Button testID="settings-delete-confirm" title={busy ? 'Deleting…' : 'Delete for good'} variant="danger" disabled={busy} onPress={run} />

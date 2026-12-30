@@ -6,7 +6,8 @@ import type { Friendship } from '../../social/api';
 import { useNavStore } from '../../store/navStore';
 import { useSocialStore } from '../../store/socialStore';
 import { Button, Callout, Segmented, Tag, Text } from '../components';
-import { Avatar, PostCard } from '../components/PostCard';
+import { Avatar, openProfile, PostCard } from '../components/PostCard';
+import { MacPressable } from '../components/mac';
 import { RecoveryCodeCard } from '../components/RecoveryCodeCard';
 import { TextField } from '../components/TextField';
 import { Page } from '../layout/Page';
@@ -263,7 +264,7 @@ function FriendsTab() {
       <FriendSection title={`Friends${lists.friends.length ? ` (${lists.friends.length})` : ''}`}>
         {lists.friends.length ? (
           lists.friends.map((f) => (
-            <FriendRow key={f.id} f={f}>
+            <FriendRow key={f.id} f={f} onOpen={() => openProfile(f.other.id)}>
               <Button title="Remove" variant="danger" disabled={busyId === f.id} onPress={() => act(f.id, removeFriendship)} />
             </FriendRow>
           ))
@@ -296,11 +297,22 @@ function FriendSection({ title, children }: { title: string; children: ReactNode
   );
 }
 
-function FriendRow({ f, note, children }: { f: Friendship; note?: string; children: ReactNode }) {
-  return (
-    <View testID={`friend-${f.other.username}`} style={styles.friendRow}>
+function FriendRow({ f, note, onOpen, children }: { f: Friendship; note?: string; onOpen?: () => void; children: ReactNode }) {
+  const identity = (
+    <>
       <Avatar username={f.other.username} size={24} />
       <Text weight="medium" numberOfLines={1}>{`@${f.other.username}`}</Text>
+    </>
+  );
+  return (
+    <View testID={`friend-${f.other.username}`} style={styles.friendRow}>
+      {onOpen ? (
+        <MacPressable testID={`friend-${f.other.username}-open`} onPress={onOpen} accessibilityRole="button" style={styles.friendOpen}>
+          {identity}
+        </MacPressable>
+      ) : (
+        identity
+      )}
       {note ? (
         <Text variant="small" style={styles.note}>
           {note}
@@ -336,5 +348,6 @@ const styles = themed(() => StyleSheet.create({
     borderBottomColor: colors.border,
   },
   friendRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: space.xs + 2 },
+  friendOpen: { flexDirection: 'row', alignItems: 'center' },
   note: { marginLeft: space.sm },
 }));

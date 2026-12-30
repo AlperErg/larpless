@@ -13,6 +13,7 @@ import { SharePanel } from '../../src/ui/components/SharePanel';
 import { buildCommands } from '../../src/ui/layout/CommandPalette';
 import { PostCard } from '../../src/ui/components/PostCard';
 import { FEED_PAGE, FriendsPage } from '../../src/ui/pages/FriendsPage';
+import { FriendProfilePage } from '../../src/ui/pages/FriendProfilePage';
 import { PRIVACY_URL, TERMS_URL } from '../../src/ui/lib/links';
 
 function textOf(r: ReactTestRenderer): string {
@@ -390,6 +391,75 @@ describe('FriendsPage', () => {
     await act(async () => byTestID(r, 'friend-send').props.onPress());
     expect(addFriend).toHaveBeenCalledWith('grace');
     expect(textOf(r)).toContain('Request sent to @grace.');
+  });
+
+  it('opens a friend’s profile from the feed and from the friends list', async () => {
+    act(() =>
+      signedIn({
+        feed: [friendPost],
+        lists: {
+          friends: [{ id: 'f1', status: 'accepted', direction: 'outgoing', other: { id: 'u2', username: 'grace' } }],
+          incoming: [],
+          outgoing: [],
+        },
+      }),
+    );
+    const r = await render(<FriendsPage />);
+    await act(async () => byTestID(r, 'post-p1-author').props.onPress());
+    expect(useNavStore.getState()).toMatchObject({ route: 'profile', params: { userId: 'u2' } });
+
+    act(() => useNavStore.setState({ route: 'feed', params: {} }));
+    await act(async () => byTestID(r, 'friends-tab-friends').props.onPress());
+    await act(async () => byTestID(r, 'friend-grace-open').props.onPress());
+    expect(useNavStore.getState()).toMatchObject({ route: 'profile', params: { userId: 'u2' } });
+  });
+
+  it('shows one comment until View comments, and can react', async () => {
+    const react = jest.fn(async () => {});
+    const comments = [
+      { id: 'c1', postId: 'p1', userId: 'u2', username: 'grace', body: 'First', hidden: false, createdAt: Date.now() - 2000 },
+      { id: 'c2', postId: 'p1', userId: 'u3', username: 'linus', body: 'Second', hidden: false, createdAt: Date.now() - 1000 },
+    ];
+    act(() => signedIn({ feed: [{ ...friendPost, comments, commentCount: 12, reactions: [{ emoji: '🔥', count: 1 }], myReaction: null }], react }));
+    const r = await render(<FriendsPage />);
+    expect(textOf(r)).toContain('Second');
+    expect(textOf(r)).not.toContain('First');
+    expect(textOf(r)).toContain('View 2 comments');
+    await act(async () => byTestID(r, 'post-p1-comments-more').props.onPress());
+    expect(textOf(r)).toContain('First');
+    expect(textOf(r)).toContain('Showing the 10 most recent comments');
+    await act(async () => byTestID(r, 'post-p1-react-🔥').props.onPress());
+    expect(react).toHaveBeenCalledWith('p1', '🔥', null);
+  });
+
+  it('hides the comment box once a post has 20 comments', async () => {
+    act(() => signedIn({ feed: [{ ...friendPost, comments: [], commentCount: 20 }] }));
+    const r = await render(<FriendsPage />);
+    expect(textOf(r)).toContain('This post already has 20 comments.');
+    expect(r.root.findAll((n) => n.props.testID === 'post-p1-comment')).toHaveLength(0);
+  });
+});
+
+describe('FriendProfilePage', () => {
+  it('shows a friend’s shared sessions and opens one read-only', async () => {
+    const loadFriend = jest.fn(async () => ({
+      profile: { id: 'u2', username: 'grace' },
+      posts: [friendPost],
+      streak: 4,
+      totalS: 5400,
+    }));
+    const loadPost = jest.fn(async () => friendPost);
+    act(() => {
+      signedIn({ loadFriend, loadPost });
+      useNavStore.setState({ route: 'profile', params: { userId: 'u2' } });
+    });
+    const r = await render(<FriendProfilePage />);
+    expect(textOf(r)).toContain('@grace');
+    expect(textOf(r)).toContain('4 day streak');
+    expect(textOf(r)).toContain('1h 30m shared');
+    expect(textOf(r)).toContain('Physics');
+    await act(async () => byTestID(r, 'post-p1-open').props.onPress());
+    expect(useNavStore.getState()).toMatchObject({ route: 'profile', params: { userId: 'u2', postId: 'p1' } });
   });
 });
 

@@ -172,13 +172,15 @@ Friends is **off by default**, and while it's off nothing leaves your computer. 
 2. **Create an account** with a username (3–20 letters, numbers or underscores) and a password. You need to be 16 or older. LarpLess then shows your **recovery code**: save it somewhere safe, like a password manager.
 3. **Add a friend:** on the **Friends** tab, type their exact username and **Send request**. Requests from others show up there to **Accept** or **Decline**.
 4. **Share a session:** on its summary, add an optional caption and press **Post to friends**. Posts show up in your friends' **Feed**.
+5. **Open a friend:** tap their name on a post or in the friends list to see their shared sessions. Tap a session for the full stats.
+6. **React and comment:** on a post, pick an emoji or write a comment. Only the latest comment shows until you open the rest, and the feed loads the 10 most recent. A post can have 20 comments. Report a comment that breaks the rules; three reports hide it.
 
-A post carries your focus time, focus score, subject breakdown and streak. Never screenshots, window titles or app names.
+A post carries your focus time, focus score, subject breakdown and streak. Never screenshots, window titles or app names. Comments and reactions are visible to the same friends who can see the post.
 
 - **Your own server.** You can run Friends on a Supabase project of your own instead: **Settings → Friends → Use your own server**.
 - **Forgot your password?** Accounts have no email, so on the sign-in screen choose **Use a recovery code**, and enter your username, your recovery code and a new password. Your other devices are signed out, and you get a new code: each one works once. If you lost the code too, email support@larpless.app with your username (never in a public issue).
 - **Password and recovery code.** Change your password, or make a new recovery code (the old one stops working), in **Settings → Account**. Accounts made before recovery codes existed are offered one on the Friends page.
-- **Leaving.** Sign out or delete your account in **Settings → Account**. Deleting your account removes your username, friends and posts. Your history on your computer stays.
+- **Leaving.** Sign out or delete your account in **Settings → Account**. Deleting your account removes your username, friends, posts, reactions and comments. Your history on your computer stays.
 
 ## Settings
 

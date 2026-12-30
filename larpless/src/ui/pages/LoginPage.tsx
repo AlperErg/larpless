@@ -69,8 +69,8 @@ function FriendsUnavailable() {
         <Text muted>{`Share finished sessions with friends and see how they're studying. Friends is off, so nothing leaves this ${DEVICE}.`}</Text>
         <Callout icon="lock" tone="gray" style={styles.notice}>
           <Text>
-            Turned on, the Friends server stores your username, your friends and the stats of sessions you choose to share. Never
-            screenshots, window titles or app names. You can turn it off again in Settings.
+            Turned on, the Friends server stores your username, your friends, the stats of sessions you choose to share, and reactions
+            and comments on those posts. Never screenshots, window titles or app names. You can turn it off again in Settings.
           </Text>
         </Callout>
         <Button

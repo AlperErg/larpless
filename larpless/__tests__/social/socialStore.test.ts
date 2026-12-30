@@ -109,7 +109,7 @@ it('a refresh that answers late does not overwrite a newer one, e.g. after accep
     requester: { id: 'u2', username: 'grace' },
     addressee: { id: 'u1', username: 'ada' },
   });
-  const store = createSocialStore(() => ({ from } as never), true);
+  const store = createSocialStore(() => ({ from, rpc: async () => ({ data: [], error: null }) } as never), true);
   store.setState({ status: 'signedIn', userId: 'u1' });
 
   const older = store.getState().refresh();
@@ -119,6 +119,10 @@ it('a refresh that answers late does not overwrite a newer one, e.g. after accep
   const [oldPosts, oldLists, newPosts, newLists] = pending;
   newPosts.release([post('p2', 'u2', 's2')]);
   newLists.release([friendship('accepted')]);
+  await flush();
+  const hydrated = pending.slice(4);
+  expect(hydrated.map((p) => p.table)).toEqual(['post_reactions']);
+  hydrated.forEach((p) => p.release([]));
   await newer;
   oldPosts.release([]);
   oldLists.release([friendship('pending')]);

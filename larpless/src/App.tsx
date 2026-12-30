@@ -12,7 +12,7 @@ import { config } from './config';
 import { native } from './native';
 import { useAppStore } from './store/appStore';
 import { useNavStore } from './store/navStore';
-import type { Route } from './store/navStore';
+import type { NavParams, Route } from './store/navStore';
 import { useOllamaStore } from './store/ollamaStore';
 import { isClassifierMode, useSessionStore } from './store/sessionStore';
 import { useSocialStore } from './store/socialStore';
@@ -26,6 +26,7 @@ import { endSession, isLive, startSession } from './ui/lib/actions';
 import { useViewport } from './ui/lib/viewport';
 import { AcknowledgementsPage } from './ui/pages/AcknowledgementsPage';
 import { DevToolsPage } from './ui/pages/DevToolsPage';
+import { FriendProfilePage } from './ui/pages/FriendProfilePage';
 import { FriendsPage } from './ui/pages/FriendsPage';
 import { HistoryPage } from './ui/pages/HistoryPage';
 import { HomePage } from './ui/pages/HomePage';
@@ -39,7 +40,7 @@ import { SummaryPage } from './ui/pages/SummaryPage';
 import { applyScheme, colors, themed } from './ui/theme';
 import { GUIDE_URL, openFeedback, openLink, PRIVACY_URL, TERMS_URL } from './ui/lib/links';
 
-function renderPage(route: Route) {
+function renderPage(route: Route, params: NavParams) {
   switch (route) {
     case 'home':
       return <HomePage />;
@@ -58,8 +59,9 @@ function renderPage(route: Route) {
     case 'acknowledgements':
       return <AcknowledgementsPage />;
     case 'feed':
-    case 'profile':
       return <FriendsPage />;
+    case 'profile':
+      return params.userId ? <FriendProfilePage /> : <FriendsPage />;
     case 'login':
       return <AuthGate />;
     case 'dev':
@@ -164,6 +166,7 @@ function App() {
     if (__DEV__) installUiIntrospection();
   }, []);
   const route = useNavStore((s) => s.route);
+  const params = useNavStore((s) => s.params);
   const emulate = useViewport((s) => s.emulate);
   // Jest mounts the routed page directly. The cover is the real launch animation.
   const [bootCover, setBootCover] = useState(process.env.JEST_WORKER_ID == null);
@@ -177,7 +180,7 @@ function App() {
           <OnboardingPage />
         </ErrorBoundary>
       ) : (
-        <AppLayout route={route}>{renderPage(route)}</AppLayout>
+        <AppLayout route={route}>{renderPage(route, params)}</AppLayout>
       )}
       <CommandPalette />
       <SavingOnQuit />
