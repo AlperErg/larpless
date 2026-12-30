@@ -1,6 +1,6 @@
 # LarpLess Privacy Policy
 
-**Last updated: 29 December 2026**
+**Last updated: 30 December 2026**
 
 LarpLess is a study tracker for Mac and Windows. It looks at your screen and webcam to tell when you're studying, and it's built so that what it sees stays on your computer. This policy explains what LarpLess handles, where it goes, and what you can do about it. LarpLess is open source, so you can check every claim here in the code.
 
@@ -78,7 +78,7 @@ Friends lets you post a finished session's stats for your friends to see. It's o
 | **Account** | Your username; a placeholder email address made from it (`username@larpless.local`, which can't receive mail); your password, stored only as a one-way hash, so nobody can read it, me included; a one-way hash of your recovery code, and when it was made; when you created the account and last signed in | Me, as administrator. Your username is visible to your friends and to anyone you've sent a friend request to or had one from. Anyone else can find your account only by typing your exact username. |
 | **Sign-in sessions** | For each device you're signed in on: its IP address, its user agent (a short description of the app and operating system) and when you signed in | Me, as administrator |
 | **Friend requests and friendships** | Who sent a request to whom, whether it was accepted, and when | You and the other person |
-| **Limit records** | When you sent a friend request, looked up a username, posted, commented, reported a comment or made a recovery code, and when someone tried a recovery code with your username (kept under a one-way hash of the username, not linked to your account), used to enforce limits against spam and guessing; all kept for a day | Nobody; only the server's limit checks read them |
+| **Limit records** | When you sent a friend request, looked up a username (with a one-way hash of the username you looked up), posted, commented, reported a comment or made a recovery code, and when someone tried a recovery code with your username (kept under a one-way hash of the username, not linked to your account), used to enforce limits against spam and guessing; all kept for a day | Nobody; only the server's limit checks read them |
 | **Posts** | Only sessions you choose to post: when the session started, the time you studied, your focus score, Pomodoros, streak, the subject breakdown (subject names, including the names of your own courses, with the time and share for each, and the time you were distracted), the caption you write (up to 280 characters), the app's ID for the session (made from its start time), which stops it being posted twice, and when you posted | You and your accepted friends |
 | **Reactions** | The emoji you pick on a post you can see, and when you picked it | You and your accepted friends who can see that post |
 | **Comments** | The text you write under a post (up to 280 characters), when you wrote it, and whether it was hidden after reports | You and your accepted friends who can see that post. A hidden comment stays visible to its author so they can delete it |

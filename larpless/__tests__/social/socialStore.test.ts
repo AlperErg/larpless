@@ -14,7 +14,7 @@ const post = (id: string, userId: string, localSessionId: string) => ({
   caption: null,
   started_at: '2026-10-09T13:00:00Z',
   created_at: '2026-10-09T13:20:00Z',
-  profiles: { username: 'someone' },
+  username: 'someone',
 });
 
 const summary: SessionSummary = {
@@ -42,9 +42,9 @@ it('stays unconfigured without Supabase settings', () => {
 
 it('loads profile, feed and friends on sign-in and clears them on sign-out', async () => {
   const f = fakeSupabase({
-    profiles: [{ data: { id: 'u1', username: 'ada' } }],
-    posts: [{ data: [post('p1', 'u1', 'sess_old')] }],
-    friendships: [{ data: [] }],
+    'rpc:get_profile': [{ data: [{ id: 'u1', username: 'ada' }] }],
+    'rpc:feed_posts': [{ data: [post('p1', 'u1', 'sess_old')] }],
+    'rpc:list_friendships': [{ data: [] }],
   });
   const store = createSocialStore(() => f.client, true);
   expect(store.getState().status).toBe('loading');
@@ -70,9 +70,9 @@ it('loads profile, feed and friends on sign-in and clears them on sign-out', asy
 
 it('keeps the last feed and flags offline when a refresh fails', async () => {
   const f = fakeSupabase({
-    profiles: [{ data: { id: 'u1', username: 'ada' } }],
-    posts: [{ data: [post('p1', 'u2', 's1')] }, { error: { message: 'TypeError: Network request failed' } }],
-    friendships: [{ data: [] }, { data: [] }],
+    'rpc:get_profile': [{ data: [{ id: 'u1', username: 'ada' }] }],
+    'rpc:feed_posts': [{ data: [post('p1', 'u2', 's1')] }, { error: { message: 'TypeError: Network request failed' } }],
+    'rpc:list_friendships': [{ data: [] }, { data: [] }],
   });
   const store = createSocialStore(() => f.client, true);
   store.getState().init();
@@ -84,44 +84,33 @@ it('keeps the last feed and flags offline when a refresh fails', async () => {
 });
 
 it('a refresh that answers late does not overwrite a newer one, e.g. after accepting a request (#102)', async () => {
-  // Each from() call waits until the test releases it, in the order the calls were made.
-  const pending: { table: string; release: (data: unknown) => void }[] = [];
-  const from = (table: string) => {
-    const builder: Record<string, unknown> = new Proxy(
-      {},
-      {
-        get(_t, prop: string) {
-          if (prop === 'then') {
-            return (resolve: (v: unknown) => void) =>
-              pending.push({ table, release: (data) => resolve({ data, error: null }) });
-          }
-          return () => builder;
-        },
-      },
-    );
-    return builder;
-  };
+  // Each rpc() call waits until the test releases it, in the order the calls were made.
+  const pending: { fn: string; release: (data: unknown) => void }[] = [];
+  const rpc = (fn: string) =>
+    new Promise((resolve) => {
+      pending.push({ fn, release: (data) => resolve({ data, error: null }) });
+    });
   const friendship = (status: string) => ({
     id: 'f1',
     status,
     requester_id: 'u2',
     addressee_id: 'u1',
-    requester: { id: 'u2', username: 'grace' },
-    addressee: { id: 'u1', username: 'ada' },
+    requester_username: 'grace',
+    addressee_username: 'ada',
   });
-  const store = createSocialStore(() => ({ from, rpc: async () => ({ data: [], error: null }) } as never), true);
+  const store = createSocialStore(() => ({ rpc } as never), true);
   store.setState({ status: 'signedIn', userId: 'u1' });
 
   const older = store.getState().refresh();
   const newer = store.getState().refresh();
   await flush();
-  expect(pending.map((p) => p.table)).toEqual(['posts', 'friendships', 'posts', 'friendships']);
+  expect(pending.map((p) => p.fn)).toEqual(['feed_posts', 'list_friendships', 'feed_posts', 'list_friendships']);
   const [oldPosts, oldLists, newPosts, newLists] = pending;
   newPosts.release([post('p2', 'u2', 's2')]);
   newLists.release([friendship('accepted')]);
   await flush();
   const hydrated = pending.slice(4);
-  expect(hydrated.map((p) => p.table)).toEqual(['post_reactions']);
+  expect(hydrated.map((p) => p.fn)).toEqual(['post_reactions_for', 'recent_post_comments']);
   hydrated.forEach((p) => p.release([]));
   await newer;
   oldPosts.release([]);
@@ -153,18 +142,18 @@ it('reconnects when configuration appears later', () => {
 });
 
 it('publish marks the session as posted', async () => {
-  const f = fakeSupabase({ profiles: [{ data: { id: 'u1', username: 'ada' } }] });
+  const f = fakeSupabase({ 'rpc:get_profile': [{ data: [{ id: 'u1', username: 'ada' }] }] });
   const store = createSocialStore(() => f.client, true);
   store.getState().init();
   f.emitAuth({ user: { id: 'u1' } });
   await flush();
   await store.getState().publish({ summary, breakdown: [], focusPct: 89, streak: 2, caption: '' });
   expect(isSessionPosted(store.getState(), 'sess_new')).toBe(true);
-  expect(f.opsFor('posts', 1)[0][0]).toBe('insert');
+  expect(f.opsFor('posts')[0][0]).toBe('insert');
 });
 
 it('deleting the account signs out and clears the friends data', async () => {
-  const f = fakeSupabase({ profiles: [{ data: { id: 'u1', username: 'ada' } }], posts: [{ data: [post('p1', 'u1', 's1')] }] });
+  const f = fakeSupabase({ 'rpc:get_profile': [{ data: [{ id: 'u1', username: 'ada' }] }], 'rpc:feed_posts': [{ data: [post('p1', 'u1', 's1')] }] });
   const store = createSocialStore(() => f.client, true);
   store.getState().init();
   f.emitAuth({ user: { id: 'u1' } });
@@ -186,8 +175,9 @@ it('actions need a signed-in user', async () => {
 
 it('unpublish deletes my post and forgets the session was posted; a failure keeps both', async () => {
   const f = fakeSupabase({
-    profiles: [{ data: { id: 'u1', username: 'ada' } }],
-    posts: [{ data: [post('p1', 'u1', 's1'), post('p2', 'u2', 's1')] }, { error: { message: 'JWT expired' } }],
+    'rpc:get_profile': [{ data: [{ id: 'u1', username: 'ada' }] }],
+    'rpc:feed_posts': [{ data: [post('p1', 'u1', 's1'), post('p2', 'u2', 's1')] }],
+    posts: [{ error: { message: 'JWT expired' } }],
   });
   const store = createSocialStore(() => f.client, true);
   store.getState().init();
@@ -199,7 +189,7 @@ it('unpublish deletes my post and forgets the session was posted; a failure keep
   expect(isSessionPosted(store.getState(), 's1')).toBe(true);
 
   await store.getState().unpublish('s1');
-  expect(f.opsFor('posts', 2)).toEqual([
+  expect(f.opsFor('posts', 1)).toEqual([
     ['delete', []],
     ['eq', ['user_id', 'u1']],
     ['eq', ['local_session_id', 's1']],
@@ -214,7 +204,7 @@ describe('recovery codes', () => {
 
   it('loads when the code was made on sign-in, and null without one', async () => {
     const f = fakeSupabase({
-      profiles: [{ data: { id: 'u1', username: 'ada' } }],
+      'rpc:get_profile': [{ data: [{ id: 'u1', username: 'ada' }] }],
       'rpc:recovery_code_created_at': [{ data: null }],
     });
     const store = createSocialStore(() => f.client, true);
@@ -300,7 +290,7 @@ describe('recovery codes', () => {
   });
 
   it('signing out forgets a code that was still on screen', async () => {
-    const f = fakeSupabase({ profiles: [{ data: { id: 'u1', username: 'ada' } }], 'rpc:create_recovery_code': [{ data: CODE }] });
+    const f = fakeSupabase({ 'rpc:get_profile': [{ data: [{ id: 'u1', username: 'ada' }] }], 'rpc:create_recovery_code': [{ data: CODE }] });
     const store = createSocialStore(() => f.client, true);
     store.getState().init();
     f.emitAuth({ user: { id: 'u1' } });

@@ -101,7 +101,21 @@ async function seedPost(user: User, sessionId = 'sess_1') {
 }
 
 const visiblePostAuthors = async (who: Who) =>
-  (await as<{ user_id: string }>(who, 'select user_id from public.posts')).rows.map((r) => r.user_id);
+  (await as<{ user_id: string }>(who, 'select user_id from public.feed_posts()')).rows.map((r) => r.user_id);
+
+interface CommentRow {
+  id: string;
+  body: string;
+  hidden: boolean;
+  username: string | null;
+  comment_count: number;
+}
+
+const commentsFor = async (who: Who, ...postIds: string[]) =>
+  (await as<CommentRow>(who, 'select * from public.recent_post_comments($1::uuid[])', [postIds])).rows;
+
+const reactionsFor = async (who: Who, ...postIds: string[]) =>
+  (await as<{ emoji: string }>(who, 'select emoji from public.post_reactions_for($1::uuid[])', [postIds])).rows.map((r) => r.emoji);
 
 beforeAll(async () => {
   db = await startTestPostgres();
@@ -124,11 +138,19 @@ beforeEach(async () => {
 });
 
 const usernamesVisibleTo = async (who: Who) =>
-  (await as<{ username: string }>(who, 'select username from public.profiles order by username')).rows.map((r) => r.username);
+  (
+    await as<{ username: string }>(
+      who,
+      'select p.username from unnest($1::uuid[]) i (id) cross join lateral public.get_profile(i.id) p order by p.username',
+      [Object.values(ids)],
+    )
+  ).rows.map((r) => r.username);
 
-/** The add-friend lookup as the app calls it: find_profile() by exact username. */
-const findProfile = async (who: Who, username: string) =>
-  (await as<{ username: string }>(who, 'select username from public.find_profile($1)', [username])).rows.map((r) => r.username);
+/** The add-friend lookup as the app does it: count it, then find_profile() by exact username. */
+const findProfile = async (who: Who, username: string) => {
+  await as(who, 'select public.start_lookup($1)', [username]);
+  return (await as<{ username: string }>(who, 'select username from public.find_profile($1)', [username])).rows.map((r) => r.username);
+};
 
 describe('profiles', () => {
   it('sign-up creates a profile with the lowercased username', async () => {
@@ -146,7 +168,10 @@ describe('profiles', () => {
     expect(await usernamesVisibleTo('carol')).toEqual(['alice', 'carol']);
     expect(await usernamesVisibleTo('alice')).toEqual(['alice', 'carol']);
     expect(await usernamesVisibleTo('bob')).toEqual(['bob']);
-    await expect(as('anon', 'select * from public.profiles')).rejects.toMatchObject({ code: '42501' });
+    await expect(usernamesVisibleTo('anon')).rejects.toMatchObject({ code: '42501' });
+    for (const who of ['anon', 'carol'] as const) {
+      await expect(as(who, 'select username from public.profiles')).rejects.toMatchObject({ code: '42501' });
+    }
   });
 
   it('find_profile() finds one person by their exact username, case and spaces aside, and nothing else', async () => {
@@ -155,12 +180,13 @@ describe('profiles', () => {
     expect(await findProfile('carol', 'bo')).toEqual([]);
     expect(await findProfile('carol', '%')).toEqual([]);
     await expect(as('anon', "select * from public.find_profile('bob')")).rejects.toMatchObject({ code: '42501' });
+    await expect(as('anon', "select public.start_lookup('bob')")).rejects.toMatchObject({ code: '42501' });
   });
 
   it('nobody can create or edit profiles through the API', async () => {
     await expect(insertAs('alice', 'profiles', { id: ids.alice, username: 'alice2' })).rejects.toMatchObject({ code: '42501' });
-    expect(await changed(as('alice', "update public.profiles set username = 'alice2' where id = $1", [ids.alice]))).toBe(0);
-    expect(await changed(as('alice', 'delete from public.profiles where id = $1', [ids.bob]))).toBe(0);
+    await expect(as('alice', "update public.profiles set username = 'alice2'")).rejects.toMatchObject({ code: '42501' });
+    await expect(as('alice', 'delete from public.profiles')).rejects.toMatchObject({ code: '42501' });
   });
 });
 
@@ -228,11 +254,22 @@ describe('friendships', () => {
 
   it('only the two people involved can see a friendship', async () => {
     await seedFriendship('alice', 'bob', 'pending');
-    const count = async (who: Who) => (await as(who, 'select id from public.friendships')).rows.length;
-    expect(await count('alice')).toBe(1);
-    expect(await count('bob')).toBe(1);
-    expect(await count('carol')).toBe(0);
-    await expect(count('anon')).rejects.toMatchObject({ code: '42501' });
+    for (const from of ['public.friendships', 'public.list_friendships()']) {
+      const count = async (who: Who) => (await as(who, `select id from ${from}`)).rows.length;
+      expect(await count('alice')).toBe(1);
+      expect(await count('bob')).toBe(1);
+      expect(await count('carol')).toBe(0);
+      await expect(count('anon')).rejects.toMatchObject({ code: '42501' });
+    }
+    expect((await as('bob', 'select * from public.list_friendships()')).rows).toEqual([
+      expect.objectContaining({
+        status: 'pending',
+        requester_id: ids.alice,
+        addressee_id: ids.bob,
+        requester_username: 'alice',
+        addressee_username: 'bob',
+      }),
+    ]);
   });
 
   it('only the addressee can accept, and only while it is pending', async () => {
@@ -322,10 +359,7 @@ describe('posts', () => {
   it('the feed query gets the author’s username for a friend’s post', async () => {
     await seedFriendship('alice', 'bob', 'accepted');
     await seedPost('alice');
-    const res = await as<{ username: string }>(
-      'bob',
-      'select pr.username from public.posts p left join public.profiles pr on pr.id = p.user_id',
-    );
+    const res = await as<{ username: string }>('bob', 'select username from public.feed_posts()');
     expect(res.rows).toEqual([{ username: 'alice' }]);
   });
 
@@ -355,8 +389,40 @@ describe('posts', () => {
     await seedFriendship('alice', 'bob', 'accepted');
     await seedPost('alice');
     expect(await changed(as('bob', 'delete from public.posts where user_id = $1', [ids.alice]))).toBe(0);
-    expect(await changed(as('alice', 'update public.posts set focus_pct = 100 where user_id = $1', [ids.alice]))).toBe(0);
-    expect(await changed(as('alice', 'delete from public.posts where user_id = $1', [ids.alice]))).toBe(1);
+    await expect(as('alice', 'update public.posts set focus_pct = 100 where user_id = $1', [ids.alice])).rejects.toMatchObject({ code: '42501' });
+    // As the app deletes one: by author and local session id.
+    expect(await changed(as('alice', "delete from public.posts where user_id = $1 and local_session_id = 'sess_1'", [ids.alice]))).toBe(1);
+  });
+
+  it('feed_posts() is newest first, for one person or everyone, and get_post() reads one', async () => {
+    await seedFriendship('alice', 'bob', 'accepted');
+    await seedPost('alice', 'old');
+    await seedPost('bob', 'mid');
+    await seedPost('alice', 'new');
+    await seedPost('carol', 'hers');
+    await db.exec(`
+      update public.posts set created_at = now() - interval '3 hours' where local_session_id = 'old';
+      update public.posts set created_at = now() - interval '2 hours' where local_session_id = 'mid';
+      update public.posts set created_at = now() - interval '1 hour' where local_session_id = 'new';`);
+    const sessions = async (who: Who, sql: string, params: unknown[] = []) =>
+      (await as<{ s: string }>(who, `select local_session_id as s from ${sql}`, params)).rows.map((r) => r.s);
+    expect(await sessions('bob', 'public.feed_posts()')).toEqual(['new', 'mid', 'old']);
+    expect(await sessions('bob', 'public.feed_posts(p_limit => 2)')).toEqual(['new', 'mid']);
+    expect(await sessions('bob', 'public.feed_posts($1)', [ids.alice])).toEqual(['new', 'old']);
+    expect(await sessions('bob', 'public.feed_posts($1)', [ids.carol])).toEqual([]);
+    const post = (await db.query<{ id: string }>("select id from public.posts where local_session_id = 'new'")).rows[0].id;
+    expect(await sessions('bob', 'public.get_post($1)', [post])).toEqual(['new']);
+    expect(await sessions('carol', 'public.get_post($1)', [post])).toEqual([]);
+  });
+
+  it('never sends more than 50 posts, whatever limit is asked for', async () => {
+    await db.query(
+      "insert into public.posts (user_id, local_session_id, total_s, focus_pct, started_at) select $1, 's' || g, 1, 1, now() from generate_series(1, 60) g",
+      [ids.alice],
+    );
+    for (const [limit, rows] of [[1_000_000, 50], [null, 50], [-5, 1]] as const) {
+      expect((await as('alice', 'select id from public.feed_posts(null, $1)', [limit])).rows).toHaveLength(rows);
+    }
   });
 
   it('rejects out-of-range stats, long captions and a malformed breakdown', async () => {
@@ -458,10 +524,12 @@ describe('reactions and comments (#108)', () => {
     const id = await postId('alice');
     await insertAs('bob', 'post_reactions', { post_id: id, user_id: ids.bob, emoji: '🔥' });
     await insertAs('bob', 'post_comments', { post_id: id, user_id: ids.bob, body: 'Nice work' });
-    expect((await as<{ emoji: string }>('alice', 'select emoji from public.post_reactions')).rows).toEqual([{ emoji: '🔥' }]);
-    expect((await as<{ body: string }>('alice', 'select body from public.post_comments')).rows).toEqual([{ body: 'Nice work' }]);
-    expect((await as('carol', 'select * from public.post_reactions')).rows).toEqual([]);
-    expect((await as('carol', 'select * from public.post_comments')).rows).toEqual([]);
+    expect(await reactionsFor('alice', id)).toEqual(['🔥']);
+    expect(await commentsFor('alice', id)).toEqual([expect.objectContaining({ body: 'Nice work', username: 'bob', comment_count: 1 })]);
+    expect(await reactionsFor('carol', id)).toEqual([]);
+    expect(await commentsFor('carol', id)).toEqual([]);
+    await expect(reactionsFor('anon', id)).rejects.toMatchObject({ code: '42501' });
+    await expect(commentsFor('anon', id)).rejects.toMatchObject({ code: '42501' });
     await expect(insertAs('carol', 'post_reactions', { post_id: id, user_id: ids.carol, emoji: '👍' })).rejects.toMatchObject({ code: '42501' });
     await expect(insertAs('carol', 'post_comments', { post_id: id, user_id: ids.carol, body: 'Hi' })).rejects.toMatchObject({ code: '42501' });
   });
@@ -471,18 +539,57 @@ describe('reactions and comments (#108)', () => {
     const id = await postId('alice');
     await insertAs('alice', 'post_reactions', { post_id: id, user_id: ids.alice, emoji: '🔥' });
     await as('alice', "update public.post_reactions set emoji = '👍' where post_id = $1 and user_id = $2", [id, ids.alice]);
-    expect((await as<{ emoji: string }>('alice', 'select emoji from public.post_reactions')).rows).toEqual([{ emoji: '👍' }]);
+    expect(await reactionsFor('alice', id)).toEqual(['👍']);
     await expect(as('alice', 'update public.post_reactions set user_id = user_id')).rejects.toMatchObject({ code: '42501' });
+    expect(await changed(as('alice', 'delete from public.post_reactions where post_id = $1 and user_id = $2', [id, ids.alice]))).toBe(1);
   });
 
-  it('adds no second path from posts to profiles, which would make the feed query ambiguous', async () => {
-    // PostgREST treats a table as a many-to-many join when foreign keys to both sides are in its primary key.
-    const joins = await db.query<{ name: string }>(`
-      select c.relname as name from pg_class c
-      join pg_constraint pk on pk.conrelid = c.oid and pk.contype = 'p'
-      join pg_constraint a on a.conrelid = c.oid and a.contype = 'f' and a.confrelid = 'public.posts'::regclass and a.conkey <@ pk.conkey
-      join pg_constraint b on b.conrelid = c.oid and b.contype = 'f' and b.confrelid = 'public.profiles'::regclass and b.conkey <@ pk.conkey`);
-    expect(joins.rows).toEqual([]);
+  it('you cannot change or remove someone else’s reaction, even on your own post', async () => {
+    await seedFriendship('alice', 'bob', 'accepted');
+    await seedPost('alice');
+    const id = await postId('alice');
+    await insertAs('bob', 'post_reactions', { post_id: id, user_id: ids.bob, emoji: '🔥' });
+    expect(await changed(as('alice', "update public.post_reactions set emoji = '👍' where post_id = $1", [id]))).toBe(0);
+    expect(await changed(as('alice', 'delete from public.post_reactions where post_id = $1', [id]))).toBe(0);
+  });
+
+  it('a comment can be deleted by its author or the post’s owner, nobody else', async () => {
+    await seedFriendship('alice', 'bob', 'accepted');
+    await seedFriendship('alice', 'carol', 'accepted');
+    await seedPost('alice');
+    const pid = await postId('alice');
+    const add = async (body: string) => {
+      await insertAs('bob', 'post_comments', { post_id: pid, user_id: ids.bob, body });
+      return (await db.query<{ id: string }>('select id from public.post_comments where body = $1', [body])).rows[0].id;
+    };
+    const remove = (who: Who, id: string) => changed(as(who, 'delete from public.post_comments where id = $1', [id]));
+    const first = await add('First');
+    const second = await add('Second');
+    expect(await remove('carol', first)).toBe(0); // can see it, but it isn't theirs
+    expect(await remove('bob', first)).toBe(1);
+    expect(await remove('alice', second)).toBe(1);
+  });
+
+  it('shows no username for a commenter you have no connection to', async () => {
+    await seedFriendship('alice', 'bob', 'accepted');
+    await seedFriendship('alice', 'carol', 'accepted');
+    await seedPost('alice');
+    const pid = await postId('alice');
+    await insertAs('bob', 'post_comments', { post_id: pid, user_id: ids.bob, body: 'Hi' });
+    expect((await commentsFor('alice', pid))[0].username).toBe('bob');
+    expect((await commentsFor('carol', pid))[0]).toMatchObject({ body: 'Hi', username: null });
+  });
+
+  it('reads at most 50 posts’ reactions and comments per request', async () => {
+    await seedPost('alice');
+    const pid = await postId('alice');
+    await insertAs('alice', 'post_reactions', { post_id: pid, user_id: ids.alice, emoji: '🔥' });
+    await insertAs('alice', 'post_comments', { post_id: pid, user_id: ids.alice, body: 'Hi' });
+    const filler = Array<string>(50).fill('00000000-0000-0000-0000-000000000000');
+    expect(await reactionsFor('alice', ...filler.slice(1), pid)).toHaveLength(1);
+    expect(await reactionsFor('alice', ...filler, pid)).toEqual([]);
+    expect(await commentsFor('alice', ...filler.slice(1), pid)).toHaveLength(1);
+    expect(await commentsFor('alice', ...filler, pid)).toEqual([]);
   });
 
   it('refuses a blocked comment, a link, and reacting as someone else', async () => {
@@ -507,14 +614,14 @@ describe('reactions and comments (#108)', () => {
     });
     await insertAs('bob', 'comment_reports', { comment_id: cid, reporter_id: ids.bob });
     await insertAs('carol', 'comment_reports', { comment_id: cid, reporter_id: ids.carol });
-    expect((await as<{ body: string }>('bob', 'select body from public.post_comments')).rows).toEqual([{ body: 'Hello friends' }]);
+    expect((await commentsFor('bob', pid)).map((c) => c.body)).toEqual(['Hello friends']);
     // A third reporter: bob already reported, so seed a third friend.
     const dave = await signUp('dave_r');
     await db.query('insert into public.friendships (requester_id, addressee_id, status) values ($1, $2, $3)', [ids.alice, dave, 'accepted']);
     await db.as('authenticated', dave, 'insert into public.comment_reports (comment_id, reporter_id) values ($1, $2)', [cid, dave]);
-    expect((await as('bob', 'select body from public.post_comments')).rows).toEqual([]);
-    expect((await as<{ hidden: boolean }>('alice', 'select hidden from public.post_comments')).rows).toEqual([{ hidden: true }]);
-    expect((await as('bob', 'select * from public.comment_reports')).rows).toHaveLength(1);
+    expect(await commentsFor('bob', pid)).toEqual([]);
+    expect(await commentsFor('alice', pid)).toEqual([expect.objectContaining({ hidden: true })]);
+    await expect(as('bob', 'select * from public.comment_reports')).rejects.toMatchObject({ code: '42501' });
     await db.query('delete from auth.users where id = $1', [dave]);
   });
 
@@ -528,15 +635,12 @@ describe('reactions and comments (#108)', () => {
     await expect(insertAs('bob', 'post_comments', { post_id: pid, user_id: ids.bob, body: 'One too many' })).rejects.toMatchObject({
       message: expect.stringContaining('comment_limit'),
     });
-    const recent = await as<{ body: string; comment_count: number }>(
-      'bob',
-      'select body, comment_count from public.recent_post_comments($1::uuid[])',
-      [[pid]],
-    );
-    expect(recent.rows).toHaveLength(10);
-    expect(recent.rows.map((r) => r.body)).toEqual(Array.from({ length: 10 }, (_, i) => `Comment ${i + 11}`));
-    expect(recent.rows.every((r) => r.comment_count === 20)).toBe(true);
-    expect((await as('carol', 'select * from public.recent_post_comments($1::uuid[])', [[pid]])).rows).toEqual([]);
+    // Comments made within one tick of the test database's clock would tie, so space them out.
+    await db.exec("update public.post_comments set created_at = now() - interval '1 hour' + make_interval(mins => substr(body, 9)::int)");
+    const recent = await commentsFor('bob', pid);
+    expect(recent.map((r) => r.body)).toEqual(Array.from({ length: 10 }, (_, i) => `Comment ${i + 11}`));
+    expect(recent.every((r) => r.comment_count === 20)).toBe(true);
+    expect(await commentsFor('carol', pid)).toEqual([]);
   });
 });
 
@@ -592,6 +696,25 @@ describe('rate limits (#7)', () => {
     await logEvents('carol', 'lookup', 29);
     expect(await findProfile('carol', 'bob')).toEqual(['bob']);
     await expect(findProfile('carol', 'alice')).rejects.toEqual(rateError('lookup'));
+  });
+
+  it('answers a lookup only once it is on record, so a request made to fail cannot hide it', async () => {
+    const find = (sql: string, name = 'bob') => as('carol', sql, [name]);
+    // The attack: PostgREST lets a caller cast a column, so the error names the user and the count rolls back.
+    const cast = 'select id, cast(username as integer) from public.find_profile($1)';
+    await expect(find(cast)).rejects.toMatchObject({ message: 'Update LarpLess to add friends.' });
+    // Counted first, the same trick works once per counted lookup and no more.
+    await find('select public.start_lookup($1)');
+    await expect(find(cast)).rejects.toMatchObject({ message: expect.stringContaining('"bob"') });
+    const counted = await db.query<{ n: number }>("select count(*)::int as n from public.rate_events where kind = 'lookup'");
+    expect(counted.rows).toEqual([{ n: 1 }]);
+    // A record covers one username, one person and ten minutes, and doesn't say who was looked up.
+    await expect(find('select * from public.find_profile($1)', 'alice')).rejects.toMatchObject({ code: 'P0001' });
+    await expect(as('alice', "select * from public.find_profile('bob')")).rejects.toMatchObject({ code: 'P0001' });
+    const kept = await db.query<{ d: string }>("select encode(detail, 'escape') as d from public.rate_events");
+    expect(kept.rows[0].d).not.toContain('bob');
+    await db.query("update public.rate_events set at = now() - interval '11 minutes'");
+    await expect(find('select * from public.find_profile($1)')).rejects.toMatchObject({ code: 'P0001' });
   });
 
   it('the log is private, and the dashboard or service role is never limited', async () => {
@@ -722,6 +845,28 @@ describe('account recovery', () => {
     expect(await redeem('anon', 'bob', WRONG)).toBeNull();
   });
 
+  it('caps wrong codes over all usernames, so made-up ones cannot fill the database; owners still get in', async () => {
+    const code = await createCode('alice');
+    await db.query("insert into public.recovery_attempts (name_hash, kind) select sha256(g::text::bytea), 'miss' from generate_series(1, 999) g");
+    expect(await redeem('anon', 'made_up_1', WRONG)).toBeNull();
+    for (const name of ['made_up_2', 'bob']) {
+      await expect(redeem('anon', name, WRONG)).rejects.toMatchObject({ message: 'rate_limit:recovery_all' });
+    }
+    const n = await db.query<{ n: number }>('select count(*)::int as n from public.recovery_attempts');
+    expect(n.rows).toEqual([{ n: 1000 }]);
+    expect(await redeem('anon', 'alice', code)).toEqual(expect.any(String));
+    await db.query("update public.recovery_attempts set at = now() - interval '61 minutes'");
+    expect(await redeem('anon', 'made_up_3', WRONG)).toBeNull();
+  });
+
+  it('turns away oversized input before working on it or storing anything', async () => {
+    const code = await createCode('alice');
+    expect(await redeem('anon', 'alice', code + ' '.repeat(200))).toBeNull(); // right code, so only the size refuses it
+    expect(await redeem('anon', 'alice' + ' '.repeat(200), code)).toBeNull();
+    expect(await redeem('anon', 'alice', 'a-'.repeat(500_000))).toBeNull();
+    expect((await db.query('select 1 from public.recovery_attempts')).rows).toEqual([]);
+  });
+
   it("answers the same for a username with no account, so resets don't show which ones exist", async () => {
     await createCode('alice');
     const answers = async (username: string) => {
@@ -774,6 +919,33 @@ describe('account recovery', () => {
   it('making codes counts towards a limit too', async () => {
     await db.query("insert into public.rate_events (user_id, kind) select $1, 'recovery_code' from generate_series(1, 10)", [ids.carol]);
     await expect(createCode('carol')).rejects.toMatchObject({ message: expect.stringContaining('rate_limit:recovery_code') });
+  });
+});
+
+describe('sign-up data', () => {
+  const junk = 'x'.repeat(3000);
+
+  it('refuses an account carrying more than the username and Auth’s own fields', async () => {
+    await expect(
+      db.query('insert into auth.users (raw_user_meta_data) values ($1)', [{ username: 'hoarder', junk }]),
+    ).rejects.toMatchObject({ message: 'metadata_limit' });
+    expect((await db.query("select 1 from public.profiles where username = 'hoarder'")).rows).toEqual([]);
+    // What Supabase Auth really stores for one of our accounts.
+    const res = await db.query<{ id: string }>('insert into auth.users (raw_user_meta_data) values ($1) returning id', [
+      { sub: ids.alice, email: 'a_twenty_char_name_x@larpless.local', username: 'a_twenty_char_name_x', email_verified: true, phone_verified: false },
+    ]);
+    await db.query('delete from auth.users where id = $1', [res.rows[0].id]);
+  });
+
+  it('refuses growing it later, and never blocks a password change', async () => {
+    const grow = 'update auth.users set raw_user_meta_data = raw_user_meta_data || jsonb_build_object($2::text, $3::text) where id = $1';
+    await expect(db.query(grow, [ids.bob, 'junk', junk])).rejects.toMatchObject({ message: 'metadata_limit' });
+    // An account that was over the cap before it existed.
+    await db.exec('alter table auth.users disable trigger on_auth_user_metadata');
+    await db.query(grow, [ids.bob, 'junk', junk]);
+    await db.exec('alter table auth.users enable trigger on_auth_user_metadata');
+    await db.query("update auth.users set encrypted_password = 'x', raw_user_meta_data = raw_user_meta_data where id = $1", [ids.bob]);
+    await db.query("update auth.users set encrypted_password = null, raw_user_meta_data = raw_user_meta_data - 'junk' where id = $1", [ids.bob]);
   });
 });
 
@@ -847,10 +1019,52 @@ describe('hardening', () => {
     expect(await callable('authenticated')).toEqual([
       'create_recovery_code',
       'delete_account',
+      'feed_posts',
       'find_profile',
+      'get_post',
+      'get_profile',
+      'list_friendships',
+      'post_reactions_for',
+      'recent_post_comments',
       'recovery_code_created_at',
       'redeem_recovery_code',
+      'start_lookup',
     ]);
+  });
+
+  it('no two tables can be joined through the API, so a request cannot nest posts in profiles in posts', async () => {
+    // PostgREST joins tables along foreign keys, both ways and to any depth, when the caller may select
+    // the columns at both ends. One such pair is enough to turn 30 posts into a response of many MB.
+    const res = await db.query<{ fk: string; joinable: boolean }>(
+      `select c.conrelid::regclass || ' -> ' || c.confrelid::regclass as fk,
+         (select bool_and(has_column_privilege('authenticated', c.conrelid, k, 'select')) from unnest(c.conkey) k)
+         and (select bool_and(has_column_privilege('authenticated', c.confrelid, k, 'select')) from unnest(c.confkey) k) as joinable
+       from pg_constraint c join pg_class r on r.oid = c.conrelid join pg_class f on f.oid = c.confrelid
+       where c.contype = 'f' and r.relnamespace = 'public'::regnamespace and f.relnamespace = 'public'::regnamespace`,
+    );
+    expect(res.rows.length).toBeGreaterThan(5);
+    expect(res.rows.filter((r) => r.joinable).map((r) => r.fk)).toEqual([]);
+    await expect(
+      as('alice', 'select 1 from public.posts p join public.profiles pr on pr.id = p.user_id join public.posts q on q.user_id = pr.id'),
+    ).rejects.toMatchObject({ code: '42501' });
+    // The other way in: a function that takes or returns a table's row type becomes a join of its own.
+    const rows = await db.query<{ name: string }>(
+      `select p.proname as name from pg_proc p join pg_type t on t.oid = p.prorettype or t.oid = any (p.proargtypes::oid[])
+       where p.pronamespace = 'public'::regnamespace and t.typtype = 'c' and has_function_privilege('authenticated', p.oid, 'execute')`,
+    );
+    expect(rows.rows).toEqual([]);
+  });
+
+  it('the shared helpers are outside the API, pin search_path and are closed to signed-out callers', async () => {
+    const res = await db.query<{ name: string; pinned: boolean; anon: boolean }>(
+      `select p.proname as name, exists (select 1 from unnest(p.proconfig) s where s like 'search_path=%') as pinned,
+         has_function_privilege('anon', p.oid, 'execute') as anon
+       from pg_proc p where p.pronamespace = 'private'::regnamespace`,
+    );
+    expect(res.rows.length).toBeGreaterThan(0);
+    expect(res.rows.filter((r) => !r.pinned || r.anon)).toEqual([]);
+    const usage = await db.query<{ anon: boolean }>("select has_schema_privilege('anon', 'private', 'usage') as anon");
+    expect(usage.rows).toEqual([{ anon: false }]);
   });
 
   it('signed-out callers have no privileges on any table, so RLS is not the only wall', async () => {

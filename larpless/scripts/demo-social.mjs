@@ -71,9 +71,10 @@ async function preflight() {
   if (!s.mailer_autoconfirm) {
     throw new Error('"Confirm email" is still on in Supabase (Auth > Sign In / Providers > Email). Turn it off first.');
   }
-  const probe = await newClient().from('profiles').select('id').limit(1);
-  if (probe.error && /schema cache|does not exist/i.test(probe.error.message)) {
-    throw new Error('Tables are missing. Run larpless/supabase/schema.sql in the Supabase SQL editor first.');
+  // Signed out, this is refused (42501) when the schema is current and unknown (PGRST202) when it isn't.
+  const probe = await newClient().rpc('list_friendships');
+  if (probe.error?.code === 'PGRST202') {
+    throw new Error('The schema is missing or out of date. Run larpless/supabase/schema.sql in the Supabase SQL editor first.');
   }
 }
 
@@ -98,10 +99,12 @@ async function login(username, { create = false } = {}) {
 }
 
 async function profileId(c, username) {
-  const { data, error } = await c.from('profiles').select('id').eq('username', username).maybeSingle();
+  const counted = await c.rpc('start_lookup', { p_username: username });
+  if (counted.error) throw new Error(counted.error.message);
+  const { data, error } = await c.rpc('find_profile', { p_username: username });
   if (error) throw new Error(error.message);
-  if (!data) throw new Error(`No profile @${username}`);
-  return data.id;
+  if (!data?.length) throw new Error(`No profile @${username}`);
+  return data[0].id;
 }
 
 async function sendRequest(from, toUsername) {
@@ -112,18 +115,15 @@ async function sendRequest(from, toUsername) {
 }
 
 async function acceptAll(user) {
-  const { data, error } = await user.c
-    .from('friendships')
-    .select('id, requester:profiles!friendships_requester_id_fkey(username)')
-    .eq('addressee_id', user.id)
-    .eq('status', 'pending');
+  const { data, error } = await user.c.rpc('list_friendships');
   if (error) throw new Error(error.message);
-  for (const f of data) {
+  const incoming = data.filter((f) => f.addressee_id === user.id && f.status === 'pending');
+  for (const f of incoming) {
     const r = await user.c.from('friendships').update({ status: 'accepted' }).eq('id', f.id);
     if (r.error) throw new Error(r.error.message);
-    console.log(`  @${user.username} accepted @${f.requester?.username}`);
+    console.log(`  @${user.username} accepted @${f.requester_username}`);
   }
-  return data.length;
+  return incoming.length;
 }
 
 function postRow(userId, username, p, i) {
@@ -171,14 +171,14 @@ async function seed() {
 async function status() {
   for (const d of DEMO) {
     const u = await login(d.username);
-    const { data: fr } = await u.c
-      .from('friendships')
-      .select('status, requester_id, requester:profiles!friendships_requester_id_fkey(username), addressee:profiles!friendships_addressee_id_fkey(username)');
-    const { count } = await u.c.from('posts').select('id', { count: 'exact', head: true }).eq('user_id', u.id);
-    const friends = fr.filter((f) => f.status === 'accepted').map((f) => (f.requester_id === u.id ? f.addressee : f.requester).username);
-    const incoming = fr.filter((f) => f.status === 'pending' && f.requester_id !== u.id).map((f) => f.requester.username);
-    const outgoing = fr.filter((f) => f.status === 'pending' && f.requester_id === u.id).map((f) => f.addressee.username);
-    console.log(`@${u.username}  posts=${count}  friends=[${friends.join(', ')}]  incoming=[${incoming.join(', ')}]  sent=[${outgoing.join(', ')}]`);
+    const { data: fr, error } = await u.c.rpc('list_friendships');
+    if (error) throw new Error(error.message);
+    const { data: posts, error: postsError } = await u.c.rpc('feed_posts', { p_user: u.id });
+    if (postsError) throw new Error(postsError.message);
+    const friends = fr.filter((f) => f.status === 'accepted').map((f) => (f.requester_id === u.id ? f.addressee_username : f.requester_username));
+    const incoming = fr.filter((f) => f.status === 'pending' && f.requester_id !== u.id).map((f) => f.requester_username);
+    const outgoing = fr.filter((f) => f.status === 'pending' && f.requester_id === u.id).map((f) => f.addressee_username);
+    console.log(`@${u.username}  posts=${posts.length}  friends=[${friends.join(', ')}]  incoming=[${incoming.join(', ')}]  sent=[${outgoing.join(', ')}]`);
   }
 }
 

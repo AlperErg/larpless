@@ -334,7 +334,7 @@ describe('FriendsPage', () => {
       caption: 'bad post',
       started_at: '2026-10-09T13:00:00Z',
       created_at: '2026-10-09T13:30:00Z',
-      profiles: { username: 'mallory' },
+      username: 'mallory',
     });
     act(() => signedIn({ feed: [bad, friendPost], lists: { ...noLists, friends: [] } }));
     const r = await render(<FriendsPage />);
